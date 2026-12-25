@@ -1,0 +1,85 @@
+# Plan
+
+**Status: in use since 2026-12-25.** Phases 1-3 are built against a simulated Duet.
+
+## Architecture
+
+```
+Browsers         --\
+                    >-- HTTP + WebSocket --> Pi: adam-interface --> HTTP rr_* --> Duet 3 6XD --> motors
+HMI touchscreen ---/                          |                                   (runs job from its SD card)
+                                              +-- file library, SQLite log, camera
+```
+
+| # | Decision | Reason |
+|---|---|---|
+| 1 | Duet in standalone mode over Ethernet, not SBC mode | Matches the intended wiring; the Duet does not depend on the Pi |
+| 2 | Upload the whole job to the Duet SD card, then start it there; never stream moves | A Pi crash or Wi-Fi dropout does not starve a running job |
+| 3 | Only the Pi backend talks to the Duet | One poller regardless of user count; one place for permissions, limits and logging |
+| 4 | Backend: Python, FastAPI, SQLite | Light, and approachable for a mechatronics team |
+| 5 | Frontend: plain HTML, CSS and JavaScript modules, no build step (replaces the Svelte proposal) | Nothing to compile or keep updated once stable; the Pi needs only Python |
+| 6 | 3D preview and simulation run in the user's browser (three.js, Web Worker) | Keeps 3D load off the Pi |
+| 7 | File validation runs on the Pi, streamed line by line | Must not be bypassable by a client |
+| 8 | HMI is a separate lightweight page from the same backend | Shared logic, small footprint |
+| 9 | Machine dimensions, limits and axis map live in one config file | Usable by jogging, validation and simulation alike |
+| 10 | A fake Duet server is part of the repo | Development and tests without the machine |
+
+## Control and safety
+- The hardwired E-stop is the safety function. Software stop (M112) is a convenience and must be labelled as such.
+- One operator holds control at a time; other users watch. Anyone can press stop, without holding control.
+- Viewers: 10 by default (`max_viewers`). Status updates are cheap; video is the real cost, so the camera gets its own limit. Logged-in operators and the HMI are never refused.
+- One shared operator password; the name entered at login goes in the log. No separate admin role yet.
+- Jog in fixed steps first. Any hold-to-jog must use short bounded moves that end if the connection drops.
+- No jogging while a job runs or axes are unhomed (homing/recovery exceptions to be designed).
+- Force limits that protect the machine must act on the Duet or in hardware, not via the Pi.
+- Duet gets its own password; otherwise anyone on the subnetwork can bypass this interface.
+- Tailscale on the Pi only. No router port forwarding.
+
+## File checks
+1. Parse: units, positioning mode, unknown or disallowed commands
+2. Every move inside axis limits, feed rates within limits
+3. Top/bottom tool relationship: minimum gap versus sheet thickness
+4. Tool, gantry, clamp and frame collisions (needs CAD dimensions)
+
+Results are pass / warning / blocked, with line numbers. A check applies to one exact file (hash) and config version.
+
+## Phases
+1. **Foundation: done.** Backend, simulated Duet, live status, viewer limit, control lock
+2. **Control: done.** Homing, jogging, stop and reset, action log. No free-form G-code console, on purpose: it would bypass the jog limits
+3. **Files: done.** Upload, library, checks 1-2, send to Duet, start / pause / resume / cancel, progress
+4. **Toolpath preview**, then check 3 (tool gap)
+5. **Deployment:** Pi install script, systemd service, router and Tailscale guide
+6. **Camera** on demand, with its own viewer limit
+7. **3D machine simulation**, check 4 (needs CAD)
+8. **Load recording per job** (live values already show if the Duet reports them)
+9. **Commissioning** on the real machine, late January 2027
+10. **HMI page** (on hold)
+
+"Done" means tested against the simulated Duet only.
+
+## Verified facts
+- 6XD: 6 external step/dir/enable drivers with fault inputs, none on board; Ethernet; CAN-FD expansion; RRF 3.4+. ([Duet hardware overview](https://docs.duet3d.com/Duet3D_hardware/Hardware_overview))
+- HTTP API covers connect, G-code, replies, object model, upload with CRC32, file listing. Session keys need RRF 3.5-b4+; earlier versions allow one session per IP. The firmware can return 503 when low on memory. ([RRF wiki](https://github.com/Duet3D/RepRapFirmware/wiki/HTTP-requests))
+- Forum report: on a standalone 6XD with active-low external drivers, queued moves could re-enable drivers after M112. Reported fixed in 3.5, with a backport planned for 3.4.7. Confirm firmware version and test. ([thread](https://forum.duet3d.com/topic/33989/movement-after-m112-e-stop))
+
+## To verify
+- Load cells: no built-in HX711/ADS1220 support was found in RRF; analog amplifier or reading on the Pi are candidates.
+- How RRF applies feed rate to combined XYZ + UVW moves.
+- What M37 simulation does and does not check. Assume it is no substitute for our checks.
+- Exact expansion board model and driver mapping.
+- Upload speed to the Duet for realistic file sizes.
+
+- File check speed on a Pi. Measured about 100,000 lines/s on the development PC; a Pi will be slower.
+- Everything in `config/machine.toml` marked PLACEHOLDER.
+- `pause.g`, `resume.g`, `cancel.g`, `stop.g` and homing macros on the Duet must retract both tools safely. The interface relies on them.
+
+## File size estimate
+Depth steps of 25 microns over 80 mm are 3,200 loops. At 0.6-1.2 m per loop and 0.5-2 mm per move that is 1-8 million lines, 30-230 MB. If 25 microns were also the spacing along the path, files would reach gigabytes. The upload limit is 500 MB.
+
+## Open questions
+1. Sensor PCB: does its output go to the Duet or the Pi, and as what signal? Display only, or stop on overload?
+2. Do both tools run from one G-code file with X Y Z U V W on shared lines? Files using separate motion systems (M596/M606) are currently blocked.
+3. What does the E-stop cut?
+4. A sample file from the slicer, to test the checker against.
+5. RRF version, expansion board model, and `config.g` when it exists.
+6. Real travel limits, feed limits, axis directions, clamp geometry; which CAD repository?

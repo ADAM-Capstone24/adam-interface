@@ -1,0 +1,462 @@
+const $ = (id) => document.getElementById(id);
+
+/** Build an element. Text is always set as text, never as HTML. */
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key.startsWith("aria-") || key === "role") el.setAttribute(key, value);
+    else el[key] = value;
+  }
+  el.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+  return el;
+}
+
+let motion = null;
+let state = null;
+let files = [];
+let selected = null;
+let step = 1;
+let feed = null;
+let uploading = false;
+let lastMessage = 0;
+const axisViews = {};
+
+// --- server ----------------------------------------------------------------
+let toastTimer;
+function toast(text) {
+  $("toast").textContent = text;
+  $("toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => ($("toast").hidden = true), 4000);
+}
+
+async function call(path, body = {}, method = "POST") {
+  let response;
+  try {
+    response = await fetch("/api/" + path, {
+      method,
+      headers: { "X-Adam": "1", "Content-Type": "application/json" },
+      body: method === "DELETE" ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("Could not reach the Pi");
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(typeof data.detail === "string" ? data.detail : "The request was not accepted");
+  }
+  return data;
+}
+
+const act = (path, body, method) => call(path, body, method).then(() => true, (e) => { toast(e.message); return false; });
+
+let socket;
+function connect() {
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  socket = ws;
+  ws.onmessage = (event) => {
+    if (ws !== socket) return;
+    lastMessage = Date.now();
+    const data = JSON.parse(event.data);
+    if (data.type === "setup") setup(data.motion);
+    if (data.type === "state") { state = data.state; render(); }
+    if (data.type === "files") { files = data.files; renderFiles(); }
+    if (data.type === "log") renderLog(data.entries);
+  };
+  ws.onclose = (event) => {
+    if (ws !== socket) return;
+    lost(event.code === 4429
+      ? "All viewer places are taken. This page will connect when one is free."
+      : "Connection to the Pi lost. Reconnecting.");
+    setTimeout(() => ws === socket && connect(), event.code === 4429 ? 5000 : 1500);
+  };
+}
+function reconnect() {
+  const old = socket;
+  socket = null;
+  old?.close();
+  connect();
+}
+function lost(text) {
+  state = null;
+  $("banner").replaceChildren(text);
+  $("banner").className = "bad";
+  $("banner").hidden = false;
+  $("status").textContent = "Offline";
+  $("status").className = "status bad";
+  $("job").hidden = true;
+  setEnabled();
+}
+// A dropped Wi-Fi link does not always close the socket, so watch for silence.
+setInterval(() => {
+  if (state && Date.now() - lastMessage > 6000) { lost("Connection to the Pi lost. Reconnecting."); reconnect(); }
+}, 1000);
+
+// --- control page ----------------------------------------------------------
+function segments(box, values, current, choose) {
+  box.replaceChildren(...values.map((v) => h("button", {
+    textContent: v, "aria-pressed": String(v === current),
+    onclick: () => { choose(v); segments(box, values, v, choose); },
+  })));
+}
+
+function setup(m) {
+  motion = m;
+  feed ??= m.jog_feeds[0];
+  segments($("steps"), m.jog_steps, step, (v) => (step = v));
+  segments($("feeds"), m.jog_feeds, feed, (v) => (feed = v));
+}
+
+const jogButtons = [];
+function jogButton(letter, sign) {
+  const button = h("button", {
+    textContent: `${letter}${sign > 0 ? "+" : "−"}`,
+    "aria-label": `Jog ${letter} ${sign > 0 ? "plus" : "minus"}`,
+    onclick: () => act("jog", { axis: letter, distance: sign * step, feed }),
+  });
+  jogButtons.push({ letter, button });
+  return button;
+}
+
+function buildSides() {
+  const sides = [["top", "Top tool"], ["bottom", "Bottom tool"]];
+  $("sides").replaceChildren(...sides.map(([side, title]) => {
+    const axes = state.axes.filter((a) => a.side === side);
+    const [across, along, vertical] = axes.map((a) => a.letter);
+    return h("div", { className: `card side ${side}` },
+      h("h2", {}, title),
+      axes.map((a) => {
+        const value = h("span", { className: "value" });
+        const mark = h("i");
+        const home = h("button", { textContent: "Home", "aria-label": `Home ${a.letter}`,
+          onclick: () => act("home", { axes: [a.letter] }) });
+        const row = h("div", { className: "axis" }, h("b", {}, a.letter),
+          h("span", { className: "muted" }, a.label), value, home,
+          h("div", { className: "range" }, mark));
+        axisViews[a.letter] = { row, value, mark, home };
+        return row;
+      }),
+      h("div", { className: "pads" },
+        h("div", { className: "pad" },
+          h("span"), jogButton(along, 1), h("span"),
+          jogButton(across, -1), h("span", { className: "mid" }, across + along), jogButton(across, 1),
+          h("span"), jogButton(along, -1), h("span")),
+        h("div", { className: "pad vertical" },
+          jogButton(vertical, 1), h("span", { className: "mid" }, vertical), jogButton(vertical, -1))));
+  }));
+}
+
+const STATUS = {
+  idle: ["Ready", "ok"], processing: ["Running", "ok"], busy: ["Busy", "warn"], paused: ["Paused", "warn"],
+  pausing: ["Pausing", "warn"], resuming: ["Resuming", "warn"], cancelling: ["Cancelling", "warn"],
+  halted: ["Stopped", "bad"], disconnected: ["Duet offline", "bad"],
+};
+
+function time(seconds) {
+  if (seconds === null || seconds === undefined) return "–";
+  const m = Math.round(seconds / 60);
+  return seconds < 60 ? `${Math.round(seconds)} s` : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+function setEnabled() {
+  const ready = Boolean(state?.you.control && state.status === "idle" && !state.transfer);
+  for (const { letter, button } of jogButtons) {
+    button.disabled = !ready || !state.axes.find((a) => a.letter === letter)?.homed;
+  }
+  for (const view of Object.values(axisViews)) view.home.disabled = !ready;
+  $("home-all").disabled = !ready;
+  const start = $("start");
+  if (start) start.disabled = !ready || start.dataset.ok !== "1";
+}
+
+function render() {
+  if (!axisViews[state.axes[0].letter]) buildSides();
+  const [label, tone] = STATUS[state.status] ?? [state.status, "warn"];
+  $("status").textContent = label;
+  $("status").className = `status ${tone}`;
+  $("viewers").textContent = `${state.viewers[0]} of ${state.viewers[1]} watching`;
+
+  for (const a of state.axes) {
+    const view = axisViews[a.letter];
+    const known = a.homed && a.position !== null && state.status !== "disconnected";
+    view.row.classList.toggle("unhomed", !known);
+    view.value.textContent = known ? a.position.toFixed(3) : a.present ? "Not homed" : "No data";
+    view.mark.hidden = !known;
+    const share = known ? (a.position - a.min) / (a.max - a.min) : 0;
+    view.mark.style.left = `${Math.min(1, Math.max(0, share)) * 100}%`;
+  }
+
+  $("sensors").replaceChildren(...(state.sensors.length
+    ? state.sensors.map((s) => h("div", {}, h("span", { className: "muted" }, s.name),
+        h("strong", {}, typeof s.value === "number" ? s.value.toFixed(2) : "–")))
+    : [h("span", { className: "muted" }, "The Duet reports no sensors")]));
+
+  renderBanner();
+  renderSession();
+  renderJob();
+  setEnabled();
+}
+
+/** Replace contents only when `key` changes, so buttons survive between updates. */
+function keyed(box, key, build) {
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.replaceChildren(...build());
+}
+
+function renderBanner() {
+  const box = $("banner");
+  const { status, message, you, demo } = state;
+  const key = JSON.stringify([status === "halted", status === "disconnected" && state.error, message, you.control, demo]);
+  let parts = null;
+  let bad = false;
+  if (status === "disconnected") {
+    bad = true;
+    parts = () => [`${state.error || "The Duet is not connected"}. Retrying.`];
+  } else if (status === "halted") {
+    bad = true;
+    parts = () => ["The machine was stopped. Make sure it is safe, then reset. All axes will need homing.",
+      you.control && h("button", { onclick: () => act("reset") }, "Reset machine")].filter(Boolean);
+  } else if (message) {
+    parts = () => [h("strong", {}, message.title || "Message from the machine"), message.message || "",
+      ...(you.control && message.mode <= 3 ? [
+        message.mode >= 1 && h("button", { onclick: () => act("answer", { ok: true }) }, "OK"),
+        message.mode === 3 && h("button", { onclick: () => act("answer", { ok: false }) }, "Cancel"),
+      ].filter(Boolean) : []),
+      ...(message.mode > 3 ? ["This question has to be answered on the Duet's own page."] : [])];
+  } else if (demo) {
+    parts = () => ["Demo: this is a simulated Duet, no real machine is connected."];
+  }
+  box.hidden = !parts;
+  box.className = bad ? "bad" : "";
+  if (parts) keyed(box, key, parts); else box.dataset.key = "";
+}
+
+function renderSession() {
+  const { you, holder } = state;
+  keyed($("session"), JSON.stringify([you, holder]), () => {
+    if (!you.name) {
+      return [h("span", { className: "muted" }, holder ? `${holder} is in control` : "View only"),
+        h("button", { onclick: loginDialog }, "Log in")];
+    }
+    return [
+      you.control
+        ? h("button", { onclick: () => act("control/release") }, "Release control")
+        : h("button", { className: "primary", onclick: takeControl }, "Take control"),
+      h("span", { className: "muted" }, you.control ? "You are in control" : holder ? `${holder} is in control` : "Nobody in control"),
+      h("button", { onclick: async () => { if (await act("logout")) reconnect(); } }, "Log out"),
+    ];
+  });
+}
+
+async function takeControl() {
+  if (!state.holder) return act("control/take");
+  const ok = await ask(`Take control from ${state.holder}?`, ["They may be in the middle of something. Check with them first."], "Take control");
+  if (ok) act("control/take", { force: true });
+}
+
+function renderJob() {
+  const { job, transfer, you, status } = state;
+  $("job").hidden = !job && !transfer;
+  if (transfer) {
+    keyed($("job"), "transfer", () => [h("strong", {}, `Sending ${transfer.name}`), h("progress", { max: 1 }), h("span")]);
+    $("job").children[1].value = transfer.progress;
+    $("job").children[2].textContent = `${Math.round(transfer.progress * 100)}%`;
+  } else if (job) {
+    keyed($("job"), JSON.stringify([job.name, status, you.control]), () => [
+      h("strong", {}, job.name), h("progress", { max: 1 }), h("span"),
+      ...(you.control ? [
+        status === "processing" && h("button", { onclick: () => act("job/pause") }, "Pause"),
+        status === "paused" && h("button", { className: "primary", onclick: () => act("job/resume") }, "Resume"),
+        status === "paused" && h("button", { className: "danger", onclick: cancelJob }, "Cancel job"),
+      ].filter(Boolean) : []),
+    ]);
+    $("job").children[1].value = job.progress;
+    $("job").children[2].textContent =
+      `${Math.round(job.progress * 100)}% · ${time(job.duration)} elapsed${job.left ? ` · about ${time(job.left)} left` : ""}`;
+  }
+}
+
+async function cancelJob() {
+  if (await ask("Cancel this job?", ["It cannot be resumed afterwards."], "Cancel job", "Keep it")) act("job/cancel");
+}
+
+// --- files page --------------------------------------------------------------
+const BADGE = { pass: "Passed", warning: "Warnings", blocked: "Blocked" };
+const size = (n) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`);
+
+function renderFiles() {
+  if (!files.some((f) => f.id === selected)) selected = files[0]?.id ?? null;
+  $("file-list").replaceChildren(...(files.length ? files.map((f) => h("button", {
+    className: `item${f.id === selected ? " selected" : ""}`,
+    "aria-pressed": String(f.id === selected),
+    onclick: () => { selected = f.id; renderFiles(); },
+  }, h("div", {}, h("div", { className: "name" }, f.name),
+      h("div", { className: "muted" }, `${size(f.size)} · ${f.uploader} · ${new Date(f.uploaded * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`)),
+    h("span", { className: `badge ${f.report?.result ?? ""}` }, BADGE[f.report?.result] ?? "Checking")))
+    : [h("div", { className: "empty" }, "No files yet")]));
+  renderDetail();
+}
+
+function renderDetail() {
+  const file = files.find((f) => f.id === selected);
+  if (!file) return $("detail").replaceChildren(h("div", { className: "empty" }, "Upload a file to see its check results"));
+  const report = file.report;
+  const start = h("button", { id: "start", className: "primary", onclick: () => startDialog(file) }, "Start job");
+  start.dataset.ok = report && report.result !== "blocked" ? "1" : "0";
+  $("detail").replaceChildren(
+    h("h2", {}, file.name),
+    ...(!report ? [h("p", { className: "muted" }, "Checking the file. Large files can take a minute or more.")] : [
+      h("div", { className: `badge ${report.result}` },
+        { pass: "Passed the file check", warning: "Can run after you accept the warnings", blocked: "Cannot run" }[report.result]),
+      report.issues.length > 0 && h("ul", { className: "issues" }, report.issues.map((i) => h("li", {},
+        h("div", { className: `badge ${i.level}` }, i.level === "blocked" ? "Blocked" : "Warning"),
+        i.message,
+        h("div", { className: "muted" }, i.count > 1 ? `First at line ${i.line}, ${i.count} times` : i.line ? `Line ${i.line}` : "")))),
+      h("table", {},
+        h("tr", {}, h("th", {}, "Axis"), h("th", {}, "From (mm)"), h("th", {}, "To (mm)")),
+        Object.entries(report.bounds).map(([a, [low, high]]) => h("tr", {}, h("td", {}, a), h("td", {}, low), h("td", {}, high)))),
+      h("p", { className: "muted" }, `${report.moves.toLocaleString()} moves · at least ${time(report.seconds)}`),
+      h("p", { className: "note" }, "Checked: commands, axis limits and feed rates. Not checked: tools touching each other, the clamps or the frame."),
+    ].filter(Boolean)),
+    h("div", { className: "row" }, start,
+      h("button", { className: "danger", disabled: !state?.you.name, onclick: () => deleteFile(file) }, "Delete")));
+  setEnabled();
+}
+
+async function deleteFile(file) {
+  if (await ask(`Delete ${file.name}?`, ["It is removed from the Pi and cannot be recovered."], "Delete file")) {
+    act(`files/${file.id}`, null, "DELETE");
+  }
+}
+
+async function startDialog(file) {
+  const warnings = file.report.issues.filter((i) => i.level === "warning");
+  const ok = await ask(`Start ${file.name}?`, [
+    check("The sheet is clamped"),
+    check("The right tools are fitted on both sides"),
+    check("The machine is clear and the E-stop is within reach"),
+    warnings.length > 0 && check(`I have read the ${warnings.length} warning${warnings.length > 1 ? "s" : ""}`),
+  ].filter(Boolean), "Start job");
+  if (ok) act(`files/${file.id}/start`, { accept_warnings: warnings.length > 0 });
+}
+
+function upload(file) {
+  if (!file || uploading) return;
+  if (!state?.you.name) return toast("Log in to upload files");
+  uploading = true;
+  const request = new XMLHttpRequest();
+  request.open("POST", `/api/files?name=${encodeURIComponent(file.name)}`);
+  request.setRequestHeader("X-Adam", "1");
+  $("drop-title").textContent = `Uploading ${file.name}`;
+  request.upload.onprogress = (e) => ($("drop-note").textContent = `${Math.round((e.loaded / e.total) * 100)}%`);
+  request.onloadend = () => {
+    uploading = false;
+    $("file").value = "";
+    $("drop-title").textContent = "Choose or drop a G-code file";
+    $("drop-note").textContent = "It is checked automatically after upload";
+    let data = {};
+    try { data = JSON.parse(request.responseText); } catch { /* handled below */ }
+    if (request.status === 200) { selected = data.id; renderFiles(); }
+    else toast(typeof data.detail === "string" ? data.detail : "The upload failed");
+  };
+  request.send(file);
+}
+$("file").onchange = (e) => upload(e.target.files[0]);
+$("drop").ondragover = (e) => { e.preventDefault(); $("drop").classList.add("over"); };
+$("drop").ondragleave = () => $("drop").classList.remove("over");
+$("drop").ondrop = (e) => { e.preventDefault(); $("drop").classList.remove("over"); upload(e.dataTransfer.files[0]); };
+
+// --- log page ------------------------------------------------------------------
+let lastLog = 0;
+function renderLog(entries) {
+  for (const e of entries) {
+    if (e.id <= lastLog) continue;
+    lastLog = e.id;
+    $("log-list").prepend(h("div", { className: "entry" },
+      h("span", { className: "muted" }, new Date(e.time * 1000).toLocaleTimeString()), h("span", {}, e.who), h("span", {}, e.action)));
+  }
+  while ($("log-list").children.length > 200) $("log-list").lastChild.remove();
+}
+
+// --- dialogs ---------------------------------------------------------------------
+const check = (text) => h("label", {}, h("input", { type: "checkbox", required: true }), " ", text);
+
+// Dialogs are not modal in the browser's sense: that would disable the Stop
+// button. The page below the header is made inert instead.
+let dialogDone = null;
+function setInert(on) {
+  for (const el of [document.querySelector("main"), $("banner"), $("job")]) el.inert = on;
+  $("shade").hidden = !on;
+}
+function openDialog() {
+  setInert(true);
+  $("dialog").show();
+}
+function closeDialog(confirmed = false) {
+  if (!$("dialog").open) return;
+  setInert(false);
+  $("dialog").close();
+  const done = dialogDone;
+  dialogDone = null;
+  done?.(confirmed);
+}
+addEventListener("keydown", (e) => { if (e.key === "Escape") closeDialog(); });
+
+/** Resolves true when confirmed. Required checkboxes must be ticked first. */
+function ask(title, body, confirm, cancel = "Back") {
+  closeDialog();
+  return new Promise((resolve) => {
+    const dialog = $("dialog");
+    dialog.replaceChildren(h("form", {
+      onsubmit: (e) => { e.preventDefault(); closeDialog(true); },
+    }, h("h2", {}, title),
+      body.map((b) => (typeof b === "string" ? h("p", {}, b) : b)),
+      h("div", { className: "row" },
+        h("button", { type: "button", onclick: () => closeDialog() }, cancel),
+        h("button", { className: "primary" }, confirm))));
+    dialogDone = resolve;
+    openDialog();
+  });
+}
+
+function loginDialog() {
+  closeDialog();
+  const dialog = $("dialog");
+  const name = h("input", { required: true, maxLength: 30, autocomplete: "name" });
+  const password = h("input", { type: "password", required: true, autocomplete: "current-password" });
+  const error = h("p", { className: "error", role: "alert" });
+  dialog.replaceChildren(h("form", {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        await call("login", { name: name.value, password: password.value });
+        closeDialog();
+        reconnect();
+      } catch (err) { error.textContent = err.message; }
+    },
+  }, h("h2", {}, "Log in to operate the machine"),
+    h("label", {}, "Your name (shown in the log)", name),
+    h("label", {}, "Operator password", password), error,
+    h("div", { className: "row" },
+      h("button", { type: "button", onclick: () => closeDialog() }, "Back"),
+      h("button", { className: "primary" }, "Log in"))));
+  openDialog();
+}
+
+// --- page ---------------------------------------------------------------------------
+$("stop").onclick = async () => {
+  closeDialog();
+  if (await act("stop")) toast("Stop sent"); };
+$("home-all").onclick = async () => {
+  if (await ask("Home all axes?", ["All axes will move. Make sure the machine is clear."], "Home all")) act("home", { axes: [] });
+};
+
+function route() {
+  const page = ["control", "files", "log"].find((p) => location.hash === `#/${p}`) ?? "control";
+  for (const id of ["control", "files", "log"]) $(id).hidden = id !== page;
+  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.hash === `#/${page}`));
+}
+addEventListener("hashchange", () => { route(); scrollTo(0, 0); });
+route();
+connect();

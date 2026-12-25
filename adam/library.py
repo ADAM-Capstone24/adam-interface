@@ -1,0 +1,126 @@
+"""Files stored on the Pi, their check results, and the action log."""
+import asyncio
+import json
+import multiprocessing
+import os
+import re
+import sqlite3
+import time
+import uuid
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+from . import checker, config
+
+EXTENSIONS = (".gcode", ".g", ".nc", ".gc")
+
+
+def _low_priority():
+    if hasattr(os, "nice"):
+        os.nice(10)
+
+
+def safe_name(name: str) -> str:
+    name = re.split(r"[\\/]", name)[-1]
+    name = re.sub(r"[^A-Za-z0-9._ -]+", "_", name).strip(" .")
+    stem, dot, ext = name.rpartition(".")
+    return f"{stem[:60].strip()}{dot}{ext}" if stem else ""
+
+
+class Library:
+    def __init__(self, folder: Path, rules: dict, on_change=None):
+        self.folder = folder / "files"
+        self.folder.mkdir(parents=True, exist_ok=True)
+        for leftover in self.folder.glob("*.part"):
+            leftover.unlink()
+        self.rules = rules
+        self.rules_id = config.rules_id(rules, checker.VERSION)
+        self.on_change = on_change or (lambda: None)
+        self.db = sqlite3.connect(folder / "adam.db", check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript("""
+            PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+            CREATE TABLE IF NOT EXISTS files (
+                id TEXT PRIMARY KEY, name TEXT, size INTEGER, crc32 TEXT,
+                uploaded REAL, uploader TEXT, rules_id TEXT, report TEXT);
+            CREATE TABLE IF NOT EXISTS log (
+                id INTEGER PRIMARY KEY, time REAL, who TEXT, action TEXT);
+        """)
+        self.pool = ProcessPoolExecutor(
+            1, mp_context=multiprocessing.get_context("spawn"), initializer=_low_priority)
+        self.tasks: set[asyncio.Task] = set()
+
+    def close(self):
+        for task in self.tasks:
+            task.cancel()
+        self.pool.shutdown(wait=False, cancel_futures=True)
+        self.db.close()
+
+    def path(self, file_id: str) -> Path:
+        return self.folder / f"{file_id}.gcode"
+
+    def _public(self, row) -> dict:
+        current = row["rules_id"] == self.rules_id
+        return {
+            "id": row["id"], "name": row["name"], "size": row["size"],
+            "crc32": row["crc32"], "uploaded": row["uploaded"], "uploader": row["uploader"],
+            "report": json.loads(row["report"]) if row["report"] and current else None,
+        }
+
+    def all(self) -> list[dict]:
+        return [self._public(r) for r in
+                self.db.execute("SELECT * FROM files ORDER BY uploaded DESC")]
+
+    def get(self, file_id: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM files WHERE id = ?", (file_id,)).fetchone()
+        return self._public(row) if row else None
+
+    def new_part(self) -> tuple[str, Path]:
+        file_id = uuid.uuid4().hex[:12]
+        return file_id, self.folder / f"{file_id}.part"
+
+    def add(self, file_id: str, part: Path, name: str, size: int, crc32: str, who: str):
+        part.replace(self.path(file_id))
+        with self.db:
+            self.db.execute("INSERT INTO files VALUES (?,?,?,?,?,?,NULL,NULL)",
+                            (file_id, name, size, crc32, time.time(), who))
+        self.start_check(file_id)
+
+    def delete(self, file_id: str):
+        with self.db:
+            self.db.execute("DELETE FROM files WHERE id = ?", (file_id,))
+        self.path(file_id).unlink(missing_ok=True)
+
+    def recheck_outdated(self):
+        for row in self.db.execute(
+                "SELECT id FROM files WHERE rules_id IS NOT ?", (self.rules_id,)).fetchall():
+            self.start_check(row["id"])
+
+    def start_check(self, file_id: str):
+        task = asyncio.create_task(self._check(file_id))
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
+    async def _check(self, file_id: str):
+        try:
+            report = await asyncio.get_running_loop().run_in_executor(
+                self.pool, checker.check, str(self.path(file_id)), self.rules)
+        except Exception as e:  # a failed check must never look like a pass
+            report = {"result": "blocked", "lines": 0, "moves": 0, "seconds": 0, "bounds": {},
+                      "issues": [{"level": "blocked", "line": 0, "count": 1,
+                                  "message": f"The check itself failed ({type(e).__name__})"}]}
+        with self.db:
+            self.db.execute("UPDATE files SET report = ?, rules_id = ? WHERE id = ?",
+                            (json.dumps(report), self.rules_id, file_id))
+        self.on_change()
+
+    def log(self, who: str, action: str):
+        with self.db:
+            self.db.execute("INSERT INTO log (time, who, action) VALUES (?,?,?)",
+                            (time.time(), who, action))
+        self.on_change()
+
+    def recent_log(self, limit: int = 100) -> list[dict]:
+        rows = self.db.execute("SELECT * FROM log ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in reversed(rows)]
