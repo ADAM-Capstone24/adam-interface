@@ -1,0 +1,7 @@
+[Unit]
+Description=Update the ADAM web interface
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/adam-interface update
+TimeoutStartSec=20min

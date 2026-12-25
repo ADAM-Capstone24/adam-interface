@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for an update requested on the ADAM web page
+
+[Path]
+PathExists=/var/lib/adam-interface/update-request
+
+[Install]
+WantedBy=multi-user.target

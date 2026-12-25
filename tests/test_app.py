@@ -181,3 +181,27 @@ def test_duet_offline_and_back(rig):
     assert rig.post("/api/jog", axis="X", distance=1, feed=100).status_code == 409
     http._transport = good
     rig.wait(lambda s: s["status"] == "idle")
+
+
+def test_update_needs_control_and_an_idle_machine(rig, tmp_path):
+    assert rig.post("/api/update/start").status_code == 401
+    rig.login()
+    assert rig.post("/api/update/start").json()["detail"] == "Take control first"
+    rig.ready()
+    file = rig.upload(LONG)
+    rig.post(f"/api/files/{file['id']}/start")
+    rig.wait(lambda s: s["status"] == "processing")
+    assert rig.post("/api/update/start").status_code == 409
+    assert not (tmp_path / "update-request").exists()
+    rig.post("/api/job/pause")
+    rig.wait(lambda s: s["status"] == "paused")
+    assert rig.post("/api/update/start").status_code == 409
+
+
+def test_no_motion_while_updating(rig, tmp_path):
+    rig.ready()
+    assert rig.post("/api/update/start").json()["running"]
+    assert (tmp_path / "update-request").exists()
+    assert "updated" in rig.post("/api/jog", axis="X", distance=1, feed=100).json()["detail"]
+    assert rig.post("/api/update/start").status_code == 409
+    assert rig.post("/api/stop").status_code == 200

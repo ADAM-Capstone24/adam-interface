@@ -51,4 +51,6 @@ Access:
 - Basic functions only: progress, perhaps jogging. No simulation, preview or camera.
 
 ## Deliverable beyond code
+- Several machines (for example 5), each with its own Pi, must be able to install from the GitHub repository by following clear instructions.
+- Development happens on a PC. When a new stage is ready, a Pi must be able to update itself over the network, through the router.
 - Instructions for installing on the Pi, starting at boot, and connecting everything through the router.

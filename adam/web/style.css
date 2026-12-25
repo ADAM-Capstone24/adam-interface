@@ -50,6 +50,7 @@ progress { height: 8px; accent-color: var(--top); }
 
 main { max-width: 1200px; margin: 0 auto; padding: 20px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+.narrow { max-width: 620px; }
 .toolbar { display: flex; gap: 24px; align-items: end; flex-wrap: wrap; margin-bottom: 16px; }
 .field > span { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
 .segments { display: flex; }

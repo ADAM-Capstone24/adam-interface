@@ -48,7 +48,7 @@ Results are pass / warning / blocked, with line numbers. A check applies to one 
 2. **Control: done.** Homing, jogging, stop and reset, action log. No free-form G-code console, on purpose: it would bypass the jog limits
 3. **Files: done.** Upload, library, checks 1-2, send to Duet, start / pause / resume / cancel, progress
 4. **Toolpath preview**, then check 3 (tool gap)
-5. **Deployment:** Pi install script, systemd service, router and Tailscale guide
+5. **Deployment: in progress.** Installer, service, updates from the web page with rollback, `docs/SETUP.md` and `docs/DEVELOPMENT.md` written; rehearsed on Ubuntu, not yet on a Pi. Tailscale guide still to do
 6. **Camera** on demand, with its own viewer limit
 7. **3D machine simulation**, check 4 (needs CAD)
 8. **Load recording per job** (live values already show if the Duet reports them)

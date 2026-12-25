@@ -19,6 +19,8 @@ let step = 1;
 let feed = null;
 let uploading = false;
 let lastMessage = 0;
+let version;
+let update = null;
 const axisViews = {};
 
 // --- server ----------------------------------------------------------------
@@ -58,7 +60,14 @@ function connect() {
     if (ws !== socket) return;
     lastMessage = Date.now();
     const data = JSON.parse(event.data);
-    if (data.type === "setup") setup(data.motion);
+    if (data.type === "setup") {
+      $("name").textContent = document.title = data.name;
+      // After an update the server is new but this page is not.
+      if (version !== undefined && version !== data.version) location.reload();
+      version = data.version;
+      setup(data.motion);
+      loadUpdate();
+    }
     if (data.type === "state") { state = data.state; render(); }
     if (data.type === "files") { files = data.files; renderFiles(); }
     if (data.type === "log") renderLog(data.entries);
@@ -194,6 +203,7 @@ function render() {
   renderBanner();
   renderSession();
   renderJob();
+  renderUpdate();
   setEnabled();
 }
 
@@ -225,7 +235,7 @@ function renderBanner() {
       ].filter(Boolean) : []),
       ...(message.mode > 3 ? ["This question has to be answered on the Duet's own page."] : [])];
   } else if (demo) {
-    parts = () => ["Demo: this is a simulated Duet, no real machine is connected."];
+    parts = () => ["Simulated Duet: no real machine is connected."];
   }
   box.hidden = !parts;
   box.className = bad ? "bad" : "";
@@ -379,6 +389,51 @@ function renderLog(entries) {
   while ($("log-list").children.length > 200) $("log-list").lastChild.remove();
 }
 
+// --- system page ---------------------------------------------------------------
+async function loadUpdate() {
+  try { update = await (await fetch("/api/update")).json(); } catch { return; }
+  renderUpdate();
+}
+setInterval(() => update?.running && state && loadUpdate(), 2000);
+
+async function checkUpdate() {
+  try { update = await call("update/check"); } catch (e) { return toast(e.message); }
+  if (!update.available) toast("This is the latest version");
+  renderUpdate();
+}
+
+async function startUpdate() {
+  const ok = await ask("Update the interface?", [
+    "It takes a few minutes, and the page is unavailable for part of that. Everyone has to log in again afterwards.",
+    "Settings and files are kept. If the new version does not start, the current one is put back.",
+  ], "Update");
+  if (!ok) return;
+  try { update = await call("update/start"); } catch (e) { return toast(e.message); }
+  renderUpdate();
+}
+
+function renderUpdate() {
+  if (!update || !state) return;
+  const { you } = state;
+  keyed($("update"), JSON.stringify([update, you]), () => {
+    if (!update.installed) return [h("p", { className: "muted" }, "This copy runs from a development folder. Updates work on an installed Pi.")];
+    const result = update.result;
+    return [
+      h("p", {}, `Version ${update.commit}, from ${new Date(update.date).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`,
+        update.branch !== "main" && ` (test branch ${update.branch})`),
+      update.running
+        ? h("p", { role: "status" }, h("strong", {}, "Updating. "), "Leave the Pi switched on. This page reloads by itself.")
+        : result?.state === "failed" && h("p", { className: "error" }, `Last update failed: ${result.message}`),
+      !update.running && update.available && h("p", {}, h("strong", {}, `A new version is available (${update.latest}).`)),
+      h("div", { className: "row" },
+        h("button", { disabled: !you.name || update.running, onclick: checkUpdate }, "Check for updates"),
+        update.available && h("button", { className: "primary", disabled: !you.control || update.running, onclick: startUpdate }, "Update now")),
+      !you.name ? h("p", { className: "note" }, "Log in to check for updates.")
+        : update.available && !you.control && h("p", { className: "note" }, "Take control to update."),
+    ].filter(Boolean);
+  });
+}
+
 // --- dialogs ---------------------------------------------------------------------
 const check = (text) => h("label", {}, h("input", { type: "checkbox", required: true }), " ", text);
 
@@ -452,9 +507,10 @@ $("home-all").onclick = async () => {
   if (await ask("Home all axes?", ["All axes will move. Make sure the machine is clear."], "Home all")) act("home", { axes: [] });
 };
 
+const PAGES = ["control", "files", "log", "system"];
 function route() {
-  const page = ["control", "files", "log"].find((p) => location.hash === `#/${p}`) ?? "control";
-  for (const id of ["control", "files", "log"]) $(id).hidden = id !== page;
+  const page = PAGES.find((p) => location.hash === `#/${p}`) ?? "control";
+  for (const id of PAGES) $(id).hidden = id !== page;
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.hash === `#/${page}`));
 }
 addEventListener("hashchange", () => { route(); scrollTo(0, 0); });
