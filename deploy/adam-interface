@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Installed as /usr/local/bin/adam-interface
+set -euo pipefail
+
+SERVICE=adam-interface
+APP=/opt/adam-interface
+SETTINGS=/etc/adam-interface/local.toml
+DATA=/var/lib/adam-interface
+
+need_root() {
+  [ "$(id -u)" = 0 ] || { echo "Run this with sudo: sudo adam-interface $1"; exit 1; }
+}
+
+case "${1:-help}" in
+  status)   systemctl status "$SERVICE" --no-pager ;;
+  logs)     journalctl -u "$SERVICE" -n 100 --no-pager ;;
+  restart)  need_root restart; systemctl restart "$SERVICE"; echo "Restarted." ;;
+  update)
+    need_root update
+    rm -f "$DATA/update-request"
+    exec env ${2:+ADAM_BRANCH="$2"} bash "$APP/install.sh" </dev/null ;;
+  settings)
+    need_root settings
+    "${EDITOR:-nano}" "$SETTINGS"
+    systemctl restart "$SERVICE"
+    echo "Restarted with the new settings." ;;
+  password)
+    need_root password
+    cd "$APP"
+    runuser -u adam -- env ADAM_DATA="$DATA" "$APP/.venv/bin/python" -m adam set-password
+    systemctl restart "$SERVICE" ;;
+  *)
+    cat <<'HELP'
+adam-interface status     is it running?
+adam-interface logs       recent messages, for finding problems
+sudo adam-interface settings   edit this machine's settings, then restart
+sudo adam-interface password   change the operator password
+sudo adam-interface update     install the latest version, keeping settings and files
+sudo adam-interface update BRANCH   try another branch; "update main" goes back
+sudo adam-interface restart
+HELP
+    ;;
+esac

@@ -29,6 +29,7 @@ class Control:
         self.transfer: dict | None = None    # {"name", "progress"}
         self.transfer_task: asyncio.Task | None = None
         self.stops = 0
+        self.is_updating = lambda: False     # set by the app
         self.hold_until = 0.0                # waiting for a command to show in the status
         self.jog_end = 0.0
         self.jog_target: dict[str, float] = {}
@@ -139,6 +140,8 @@ class Control:
 
     def require_idle(self):
         self.require_link()
+        if self.is_updating():
+            raise Refused("The interface is being updated")
         if self.transfer:
             raise Refused("A job is being sent to the machine")
         if self.status != "idle" or time.monotonic() < self.hold_until:
@@ -217,6 +220,16 @@ class Control:
         self.require_holder(token)
         self.require_link()
         await self.duet.gcode(f"M292 P{0 if ok else 1}")
+
+    def require_updatable(self, token: str) -> str:
+        name = self.require_holder(token)
+        if self.is_updating():
+            raise Refused("An update is already running")
+        # Without a Duet an update is fine; during motion or a job it is not.
+        if self.transfer or time.monotonic() < max(self.jog_end, self.hold_until) or (
+                self.status not in ("idle", "halted", "off", "disconnected")):
+            raise Refused("Wait until the machine is idle")
+        return name
 
     def check_startable(self, file: dict, accept_warnings: bool):
         self.require_idle()

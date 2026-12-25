@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from adam import config
 from adam.app import create_app, hash_password
 from adam.fake_duet import FakeMachine, create_fake
+from adam.updates import Updates
 
 HEADERS = {"X-Adam": "1"}
 
@@ -70,7 +71,10 @@ def cfg():
 def rig(cfg, tmp_path):
     machine = FakeMachine(cfg["axes"], password="duet-pw")
     fake = create_fake(machine)
-    app = create_app(cfg, tmp_path, hash_password("secret-pw"), transport=httpx.ASGITransport(fake))
+    version = tmp_path / ".version"
+    version.write_text('{"commit": "abc", "branch": "main", "repo": "none", "date": null}')
+    app = create_app(cfg, tmp_path, hash_password("secret-pw"), transport=httpx.ASGITransport(fake),
+                     app_updates=Updates(tmp_path, version, tmp_path / "status.json"))
 
     @app.get("/test/run")
     async def run():

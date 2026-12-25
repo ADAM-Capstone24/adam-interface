@@ -9,11 +9,12 @@
 </head>
 <body>
 <header>
-  <div class="brand">ADAM</div>
+  <div class="brand" id="name">ADAM</div>
   <nav>
     <a href="#/control">Control</a>
     <a href="#/files">Files</a>
     <a href="#/log">Log</a>
+    <a href="#/system">System</a>
   </nav>
   <div class="status" id="status" role="status">Connecting</div>
   <div class="spacer"></div>
@@ -55,6 +56,13 @@
 
   <section id="log" hidden>
     <div class="card"><div id="log-list"></div></div>
+  </section>
+
+  <section id="system" hidden>
+    <div class="card narrow">
+      <h2>Software</h2>
+      <div id="update"></div>
+    </div>
   </section>
 </main>
 

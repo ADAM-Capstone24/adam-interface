@@ -1,11 +1,23 @@
 # Machine description shared by jogging, file checks and (later) simulation.
-# Put private or per-site values in config/local.toml, which overrides this file:
+# These are the defaults for every machine. Do not edit them for one machine:
+# put its values in its own settings file, which overrides this one.
+#   Installed Pi:  sudo adam-interface settings
+#   Development:   config/local.toml
+#
+#   [machine]
+#   name = "ADAM 1"
 #   [duet]
 #   url = "http://192.168.8.50"
 #   password = "..."
+#   [[axes]]
+#   letter = "X"
+#   max = 295
+
+[machine]
+name = ""                # shown in the page header; empty = the Pi's hostname
 
 [duet]
-url = "http://duet.local"
+url = "simulated"        # or the Duet's address, such as "http://192.168.8.50"
 password = ""
 
 [server]

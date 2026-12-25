@@ -19,6 +19,7 @@ from . import config
 from .control import Control, Refused
 from .duet import Duet, DuetError
 from .library import EXTENSIONS, Library, safe_name
+from .updates import UpdateError, Updates
 
 SESSION_HOURS = 12
 COOKIE = "adam_session"
@@ -62,11 +63,13 @@ class Answer(BaseModel):
 
 
 def create_app(cfg: dict, data: Path, password_hash: str | None = None,
-               demo: bool = False, transport=None) -> FastAPI:
+               demo: bool = False, transport=None,
+               app_updates: Updates | None = None) -> FastAPI:
     data.mkdir(parents=True, exist_ok=True)
     sessions: dict[str, dict] = {}
     pages: dict[WebSocket, dict] = {}
     failures: list[float] = []
+    updates = app_updates or Updates(data)
     max_viewers = cfg["server"]["max_viewers"]
     max_upload = cfg["server"]["max_upload_mb"] * 1024 * 1024
 
@@ -79,6 +82,7 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
         duet = Duet(cfg["duet"]["url"], cfg["duet"]["password"], transport)
         control = Control(cfg, duet, library, demo)
         app.state.library, app.state.control = library, control
+        control.is_updating = lambda: updates.running
         library.recheck_outdated()
         poller = asyncio.create_task(control.run(viewers))
         yield
@@ -97,6 +101,10 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
 
     @app.exception_handler(DuetError)
     async def duet_error(request, exc):
+        return JSONResponse({"detail": str(exc)}, 502)
+
+    @app.exception_handler(UpdateError)
+    async def update_error(request, exc):
         return JSONResponse({"detail": str(exc)}, 502)
 
     @app.middleware("http")
@@ -205,6 +213,23 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
         await control().answer(me["token"], body.ok)
         return {}
 
+    # --- updates -------------------------------------------------------------
+    @app.get("/api/update")
+    async def update_info():
+        return updates.info()
+
+    @app.post("/api/update/check")
+    async def update_check(me=Operator):
+        await updates.check()
+        return updates.info()
+
+    @app.post("/api/update/start")
+    async def update_start(me=Operator):
+        name = control().require_updatable(me["token"])
+        updates.request()
+        library().log(name, "Started an update")
+        return updates.info()
+
     # --- files ---------------------------------------------------------------
     @app.get("/api/files")
     async def files():
@@ -271,7 +296,9 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
         control().bump()
 
         async def send():
-            await ws.send_text(json.dumps({"type": "setup", "motion": cfg["motion"]}))
+            await ws.send_text(json.dumps({
+                "type": "setup", "name": cfg["machine"]["name"],
+                "version": updates.version.get("commit"), "motion": cfg["motion"]}))
             log_seen, files_seen = 0, None
             while True:
                 version = control().version

@@ -1,0 +1,28 @@
+[Unit]
+Description=ADAM machine web interface
+Documentation=https://github.com/ADAM-Capstone24/adam-interface
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=adam
+Group=adam
+WorkingDirectory=/opt/adam-interface
+Environment=ADAM_CONFIG=/etc/adam-interface/local.toml
+Environment=ADAM_DATA=/var/lib/adam-interface
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/adam-interface/.venv/bin/python -m adam --port 80
+Restart=always
+RestartSec=3
+
+# Lets a normal user account serve port 80, so no port is needed in the address
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+StateDirectory=adam-interface
+
+[Install]
+WantedBy=multi-user.target

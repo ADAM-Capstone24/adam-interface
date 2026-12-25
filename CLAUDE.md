@@ -29,11 +29,16 @@ Web interface, hosted on a Raspberry Pi, for a double-sided incremental sheet me
 - `adam/checker.py` G-code file check; raise `VERSION` when its rules change
 - `adam/library.py` stored files and log; `adam/app.py` web server
 - `adam/web/` plain HTML/CSS/JS. No build step, no Node, no CDN: it must work offline
-- `config/machine.toml` axes and limits; `config/local.toml` (untracked) for site values
+- `config/machine.toml` defaults for every machine; `config/local.toml` (untracked) or `ADAM_CONFIG` for one machine's values
+- `install.sh` installs and updates a Pi; `deploy/` systemd unit and the `adam-interface` command; `docs/SETUP.md` the guide for people
+- `adam/updates.py` update check and request; root does the work through `deploy/adam-interface-update.*`. `docs/DEVELOPMENT.md` describes the release flow
 
 ## Invariants
 - Stop is never blocked by login, control, or an open dialog.
 - The file check blocks what it cannot understand; it never guesses.
+- One repository serves many machines: nothing specific to one machine is committed, and updates never touch its settings or data.
+- Machines update from `main`, so `main` must always be fit to run. A version that does not start is rolled back; keep `/api/update` reporting `commit`, since `install.sh` relies on it.
+- The web service has no admin rights. It may only leave a request file, whose contents root must never read.
 - Never tell the user the check covers tool-to-tool or clamp collisions until it does.
 
 ## Keeping these files current
