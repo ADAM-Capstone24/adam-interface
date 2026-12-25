@@ -1,0 +1,261 @@
+"""A stand-in for a Duet running RepRapFirmware, for development and tests.
+
+It imitates the rr_* requests this project uses and moves its axes in real time.
+It is NOT a faithful firmware: acceleration, macros and most codes are ignored.
+"""
+import asyncio
+import re
+import time
+import zlib
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, PlainTextResponse
+
+WORD = re.compile(r"([A-Z])([-+]?\d*\.?\d+)")
+
+
+class FakeMachine:
+    def __init__(self, axes: list[dict], password: str = "", speed: float = 1.0):
+        self.axes = axes
+        self.password = password
+        self.speed = speed
+        self.files: dict[str, bytes] = {}
+        self.sent: list[str] = []
+        self.reply = ""
+        self.reply_seq = 0
+        self.keys: set[str] = set()
+        self.reset()
+
+    def reset(self):
+        self.pos = {a["letter"]: 0.0 for a in self.axes}
+        self.homed = {a["letter"]: False for a in self.axes}
+        self.status = "idle"
+        self.job = None
+        self.job_pos = 0
+        self.job_start = 0.0
+        self.last_job = None
+        self.last_cancelled = False
+        self.message = None
+        self.relative = False
+        self.stack: list[bool] = []
+        self.feed = 1000.0
+        self.queue: asyncio.Queue = asyncio.Queue()
+        self.boot = time.monotonic()
+        self.changes = 0
+
+    def say(self, text: str):
+        self.reply = text
+        self.reply_seq += 1
+
+    async def run(self):
+        """Executes queued G-code and the active job."""
+        while True:
+            if self.status == "processing":
+                await self.job_line()
+            elif not self.queue.empty():
+                await self.execute(self.queue.get_nowait())
+            else:
+                await asyncio.sleep(0.01)
+
+    async def job_line(self):
+        data = self.files.get(self.job, b"")
+        if self.job_pos >= len(data):
+            self.last_job, self.last_cancelled = self.job, False
+            self.job, self.status = None, "idle"
+            self.changes += 1
+            self.say("Finished printing file")
+            return
+        end = data.find(b"\n", self.job_pos)
+        end = len(data) if end < 0 else end + 1
+        line = data[self.job_pos:end].decode(errors="replace")
+        await self.execute(line)
+        if self.job:
+            self.job_pos = end
+        await asyncio.sleep(0)
+
+    async def execute(self, line: str):
+        line = line.split(";")[0].strip().upper()
+        if not line:
+            return
+        code = line.split()[0]
+        words = dict((k, float(v)) for k, v in WORD.findall(line[len(code):]))
+        if code == "G90":
+            self.relative = False
+        elif code == "G91":
+            self.relative = True
+        elif code == "M120":
+            self.stack.append(self.relative)
+        elif code == "M121" and self.stack:
+            self.relative = self.stack.pop()
+        elif code == "G28":
+            letters = [a for a in line[len(code):].split() if a in self.pos] or list(self.pos)
+            previous, self.status = self.status, "busy"
+            for letter in letters:
+                await self.move({letter: 0.0}, 6000)
+                self.homed[letter] = True
+            self.changes += 1
+            if self.status == "busy":
+                self.status = previous
+        elif code in ("G0", "G1"):
+            self.feed = words.pop("F", self.feed)
+            target = {
+                a: v + (self.pos[a] if self.relative else 0)
+                for a, v in words.items() if a in self.pos
+            }
+            unhomed = [a for a in target if not self.homed[a]]
+            if unhomed:
+                self.say("Error: G0/G1: insufficient axes homed")
+                return
+            for a in self.axes:
+                if a["letter"] in target:
+                    target[a["letter"]] = min(a["max"], max(a["min"], target[a["letter"]]))
+            await self.move(target, self.feed)
+
+    async def move(self, target: dict, feed: float):
+        start = {a: self.pos[a] for a in target}
+        distance = sum((target[a] - start[a]) ** 2 for a in target) ** 0.5
+        duration = distance / max(feed, 1) * 60 / self.speed
+        begin = time.monotonic()
+        while (t := time.monotonic() - begin) < duration:
+            if self.status == "halted":
+                return
+            for a in target:
+                self.pos[a] = start[a] + (target[a] - start[a]) * t / duration
+            await asyncio.sleep(0.02)
+        if self.status != "halted":
+            self.pos.update(target)
+
+    def command(self, code: str):
+        self.sent.append(code)
+        for line in code.split("\n"):
+            word = line.split()[0].upper() if line.split() else ""
+            if word == "M112":
+                self.status, self.job = "halted", None
+            elif word == "M999":
+                files, seq = self.files, self.reply_seq
+                self.reset()
+                self.files, self.reply_seq = files, seq
+                self.keys.clear()
+            elif self.status == "halted":
+                continue
+            elif word == "M32":
+                name = line.split('"')[1]
+                if name in self.files:
+                    self.job, self.job_pos, self.job_start = name, 0, time.monotonic()
+                    self.relative = False
+                    self.status = "processing"
+                    self.changes += 1
+                else:
+                    self.say("Error: M32: file not found")
+            elif word == "M25" and self.status == "processing":
+                self.status = "paused"
+            elif word == "M24" and self.status == "paused":
+                self.status = "processing"
+            elif word == "M0" and self.status == "paused":
+                self.last_job, self.last_cancelled = self.job, True
+                self.job, self.status = None, "idle"
+                self.changes += 1
+            elif word == "M292":
+                self.message = None
+            else:
+                self.queue.put_nowait(line)
+
+    def model(self) -> dict:
+        size = len(self.files.get(self.job, b"")) if self.job else 0
+        running = time.monotonic() - self.job_start if self.job else None
+        left = None
+        if running and self.job_pos:
+            left = running * (size - self.job_pos) / self.job_pos
+        depth = self.pos.get("Z", 0) / 80
+        return {
+            "boards": [{"name": "Simulated 6XD", "firmwareVersion": "simulated"}],
+            "job": {
+                "file": {"fileName": self.job, "size": size},
+                "filePosition": self.job_pos,
+                "duration": running,
+                "timesLeft": {"file": left},
+                "lastFileName": self.last_job,
+                "lastFileCancelled": self.last_cancelled,
+                "lastFileAborted": False,
+            },
+            "move": {"axes": [{
+                "letter": a["letter"], "homed": self.homed[a["letter"]],
+                "machinePosition": self.pos[a["letter"]],
+                "userPosition": self.pos[a["letter"]],
+                "min": a["min"], "max": a["max"],
+            } for a in self.axes]},
+            "sensors": {
+                "analog": [
+                    {"name": "Top position", "lastReading": round(self.pos.get("Z", 0), 2)},
+                    {"name": "Bottom position", "lastReading": round(self.pos.get("W", 0), 2)},
+                    {"name": "Load cell", "lastReading": round(depth * 400, 1)},
+                ],
+                "endstops": [{"triggered": self.homed[a["letter"]]
+                              and self.pos[a["letter"]] <= a["min"]} for a in self.axes],
+            },
+            "state": {"status": self.status, "messageBox": self.message,
+                      "upTime": int(time.monotonic() - self.boot)},
+        }
+
+
+def create_fake(machine: FakeMachine) -> FastAPI:
+    app = FastAPI()
+    app.state.machine = machine
+
+    @app.middleware("http")
+    async def session(request: Request, call_next):
+        if request.url.path != "/rr_connect":
+            if request.headers.get("X-Session-Key") not in machine.keys:
+                return PlainTextResponse("", 401)
+        return await call_next(request)
+
+    @app.get("/rr_connect")
+    async def connect(password: str = ""):
+        if password != machine.password:
+            return {"err": 1}
+        key = str(1000 + len(machine.sent) + len(machine.keys))
+        machine.keys.add(key)
+        return {"err": 0, "sessionTimeout": 8000, "sessionKey": key, "boardType": "fake"}
+
+    @app.get("/rr_model")
+    async def model(key: str = "", flags: str = ""):
+        full = machine.model()
+        if key:
+            return {"key": key, "flags": flags, "result": full.get(key)}
+        full.pop("boards")
+        full["seqs"] = {k: machine.changes for k in ("boards", "job", "move", "sensors", "state")}
+        full["seqs"]["reply"] = machine.reply_seq
+        return {"key": key, "flags": flags, "result": full}
+
+    @app.get("/rr_gcode")
+    async def gcode(gcode: str):
+        machine.command(gcode)
+        return {"buff": 250}
+
+    @app.get("/rr_reply")
+    async def reply():
+        return PlainTextResponse(machine.reply)
+
+    @app.get("/rr_mkdir")
+    async def mkdir(dir: str):
+        return {"err": 0}
+
+    @app.get("/rr_filelist")
+    async def filelist(dir: str, first: int = 0):
+        names = [n[len(dir) + 1:] for n in machine.files if n.startswith(dir + "/")]
+        return {"dir": dir, "first": first, "next": 0, "err": 0,
+                "files": [{"type": "f", "name": n} for n in names]}
+
+    @app.get("/rr_delete")
+    async def delete(name: str):
+        return {"err": 0 if machine.files.pop(name, None) is not None else 1}
+
+    @app.post("/rr_upload")
+    async def upload(request: Request, name: str, crc32: str = ""):
+        body = await request.body()
+        if crc32 and int(crc32, 16) != zlib.crc32(body):
+            return JSONResponse({"err": 1})
+        machine.files[name] = body
+        return {"err": 0}
+
+    return app

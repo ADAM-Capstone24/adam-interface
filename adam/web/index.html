@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADAM</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">ADAM</div>
+  <nav>
+    <a href="#/control">Control</a>
+    <a href="#/files">Files</a>
+    <a href="#/log">Log</a>
+  </nav>
+  <div class="status" id="status" role="status">Connecting</div>
+  <div class="spacer"></div>
+  <span class="muted" id="viewers"></span>
+  <div id="session" class="row"></div>
+  <button id="stop" title="Software stop. In an emergency use the physical E-stop.">Stop</button>
+</header>
+<div id="banner" hidden></div>
+<section id="job" hidden></section>
+
+<main>
+  <section id="control">
+    <div class="toolbar">
+      <div class="field"><span>Step (mm)</span><div class="segments" id="steps"></div></div>
+      <div class="field"><span>Speed (mm/min)</span><div class="segments" id="feeds"></div></div>
+      <div class="spacer"></div>
+      <button id="home-all">Home all</button>
+    </div>
+    <div class="sides" id="sides"></div>
+    <div class="card">
+      <h2>Sensors</h2>
+      <div class="sensors" id="sensors"></div>
+    </div>
+  </section>
+
+  <section id="files" hidden>
+    <div class="files">
+      <div class="card">
+        <label class="drop" id="drop">
+          <input type="file" id="file" accept=".gcode,.g,.nc,.gc">
+          <strong id="drop-title">Choose or drop a G-code file</strong>
+          <span class="muted" id="drop-note">It is checked automatically after upload</span>
+        </label>
+        <div id="file-list"></div>
+      </div>
+      <div class="card" id="detail"></div>
+    </div>
+  </section>
+
+  <section id="log" hidden>
+    <div class="card"><div id="log-list"></div></div>
+  </section>
+</main>
+
+<div id="shade" hidden></div>
+<dialog id="dialog" aria-label="Confirmation"></dialog>
+<div id="toast" role="alert" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

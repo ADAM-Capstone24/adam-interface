@@ -1,0 +1,64 @@
+# Machine description shared by jogging, file checks and (later) simulation.
+# Put private or per-site values in config/local.toml, which overrides this file:
+#   [duet]
+#   url = "http://192.168.8.50"
+#   password = "..."
+
+[duet]
+url = "http://duet.local"
+password = ""
+
+[server]
+port = 8080
+max_viewers = 10
+max_upload_mb = 500
+
+[motion]
+max_feed = 3000          # mm/min, PLACEHOLDER until the machine is commissioned
+max_jog_step = 50        # mm
+jog_steps = [0.025, 0.1, 1, 10, 50]
+jog_feeds = [300, 1000, 3000]   # mm/min: slow, normal, fast
+
+# PLACEHOLDER limits taken from the 300 x 300 x 80 mm forming volume, not from
+# measured travel. The Duet's own limits (M208) are also enforced at run time.
+[[axes]]
+letter = "X"
+side = "top"
+label = "Left / right"
+min = 0
+max = 300
+
+[[axes]]
+letter = "Y"
+side = "top"
+label = "Front / back"
+min = 0
+max = 300
+
+[[axes]]
+letter = "Z"
+side = "top"
+label = "Up / down"
+min = 0
+max = 80
+
+[[axes]]
+letter = "U"
+side = "bottom"
+label = "Left / right"
+min = 0
+max = 300
+
+[[axes]]
+letter = "V"
+side = "bottom"
+label = "Front / back"
+min = 0
+max = 300
+
+[[axes]]
+letter = "W"
+side = "bottom"
+label = "Up / down"
+min = 0
+max = 80

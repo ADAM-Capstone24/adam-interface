@@ -1,0 +1,40 @@
+# ADAM Interface
+
+Web interface, hosted on a Raspberry Pi, for a double-sided incremental sheet metal forming machine (mechatronics capstone). Replaces Duet Web Control for users.
+
+**Status:** phases 1-3 of `docs/PLAN.md` work against a simulated Duet. Nothing has run on a real Duet or Raspberry Pi yet; the machine is expected around late January 2027.
+
+## Read first
+- `docs/CONTEXT.md`: machine facts and requirements, as stated by the owner
+- `docs/PLAN.md`: architecture, build phases, open questions, facts still to verify
+
+## Rules set by the owner
+- The Duet does all motion control. The Pi is only a bridge between users, files and the Duet.
+- Do not reuse or fork Duet Web Control.
+- Target a Pi 4B, but keep it light enough for a Pi 3.
+- The camera must not stream or encode when nobody is watching.
+- Anyone on the network may watch without logging in. A viewer limit protects the Pi (owner agreed it can exceed 4); operators and the HMI are never refused.
+- G-code comes finished from a slicer on a PC. Do not build slicing here.
+- The HMI is on hold; work on the web interface.
+- UI: clean, fairly minimal, easy to understand.
+- Record important information in these files so any later session or agent can resume.
+
+## Commands (Windows; on the Pi use `.venv/bin/python`)
+- Demo with a simulated Duet: `.venv/Scripts/python -m adam --demo` (password `demo`, this computer only)
+- Tests: `.venv/Scripts/python -m pytest -q -n 4`
+
+## Code map
+- `adam/duet.py` Duet HTTP client; `adam/fake_duet.py` simulated Duet
+- `adam/control.py` every rule about what may be sent, by whom, when
+- `adam/checker.py` G-code file check; raise `VERSION` when its rules change
+- `adam/library.py` stored files and log; `adam/app.py` web server
+- `adam/web/` plain HTML/CSS/JS. No build step, no Node, no CDN: it must work offline
+- `config/machine.toml` axes and limits; `config/local.toml` (untracked) for site values
+
+## Invariants
+- Stop is never blocked by login, control, or an open dialog.
+- The file check blocks what it cannot understand; it never guesses.
+- Never tell the user the check covers tool-to-tool or clamp collisions until it does.
+
+## Keeping these files current
+When a decision is made or an open question is answered, update `docs/PLAN.md` in the same change. Owner-stated facts go in `docs/CONTEXT.md`; do not mix in assumptions.

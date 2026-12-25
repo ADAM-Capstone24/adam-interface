@@ -1,0 +1,183 @@
+import pytest
+from starlette.websockets import WebSocketDisconnect
+
+GOOD = "G21\nG90\nG1 X2 Y2 Z1 U2 V2 W1 F3000\nG1 X4\nG1 X0 Y0 Z0 U0 V0 W0\n"
+LONG = "G21\nG90\n" + "G1 X20 F1000\nG1 X0\n" * 50
+
+
+def test_viewer_sees_state_but_cannot_act(rig):
+    with rig.client.websocket_connect("/ws") as ws:
+        assert ws.receive_json()["type"] == "setup"
+        state = ws.receive_json()["state"]
+        assert [a["letter"] for a in state["axes"]] == list("XYZUVW")
+        assert state["you"] == {"name": None, "control": False}
+    for path in ("control/take", "jog", "home", "reset", "job/pause", "files/x/start"):
+        body = {"axis": "X", "distance": 1, "feed": 100} if path == "jog" else {}
+        assert rig.post(f"/api/{path}", **body).status_code == 401
+
+
+def test_actions_need_the_custom_header(rig):
+    assert rig.client.post("/api/stop").status_code == 403
+
+
+def test_wrong_password_and_lockout(rig):
+    codes = [rig.post("/api/login", name="x", password="no").status_code for _ in range(11)]
+    assert codes == [403] * 10 + [429]
+
+
+def test_viewer_limit_never_locks_out_operators(rig):
+    with rig.client.websocket_connect("/ws") as a, rig.client.websocket_connect("/ws") as b:
+        a.receive_json(), b.receive_json()
+        with rig.client.websocket_connect("/ws") as c, pytest.raises(WebSocketDisconnect) as e:
+            c.receive_json()
+        assert e.value.code == 4429
+        rig.login()
+        with rig.client.websocket_connect("/ws") as d:
+            assert d.receive_json()["type"] == "setup"
+
+
+def test_only_one_operator_in_control(rig):
+    rig.login("Ada")
+    assert rig.post("/api/control/take").status_code == 200
+    rig.client.cookies.clear()
+    rig.login("Bob")
+    assert rig.post("/api/control/take").status_code == 409
+    assert rig.post("/api/jog", axis="X", distance=1, feed=100).json()["detail"] == "Take control first"
+    assert rig.post("/api/control/take", force=True).status_code == 200
+    assert rig.state["holder"] == "Bob"
+
+
+def test_jog(rig):
+    rig.login()
+    rig.wait(lambda s: s["status"] == "idle")
+    rig.post("/api/control/take")
+    r = rig.post("/api/jog", axis="X", distance=1, feed=1000)
+    assert r.json()["detail"] == "Home X first"
+    rig.ready()
+    assert rig.post("/api/jog", axis="X", distance=5, feed=3000).status_code == 200
+    rig.wait(lambda s: abs(s["axes"][0]["position"] - 5) < 1e-6)
+    assert "G1 X5.0000 F3000" in rig.machine.sent[-1]
+
+
+@pytest.mark.parametrize("axis,distance,feed", [
+    ("X", -1, 1000), ("Z", 50.1, 1000), ("X", 5, 99999), ("X", 0, 100), ("Q", 1, 100)])
+def test_bad_jogs_are_refused(rig, axis, distance, feed):
+    rig.ready()
+    count = len(rig.machine.sent)
+    assert rig.post("/api/jog", axis=axis, distance=distance, feed=feed).status_code == 409
+    assert len(rig.machine.sent) == count
+
+
+def test_rapid_jogs_add_up_against_the_limit(rig):
+    rig.ready()
+    codes = [rig.post("/api/jog", axis="Z", distance=30, feed=3000).status_code for _ in range(3)]
+    assert codes == [200, 200, 409]
+
+
+def test_run_a_job(rig):
+    rig.ready()
+    file = rig.upload(GOOD)
+    assert file["report"]["result"] == "pass"
+    assert rig.post(f"/api/files/{file['id']}/start").status_code == 200
+    # A second start or a jog must not slip in while the first is being sent.
+    assert rig.post(f"/api/files/{file['id']}/start").status_code == 409
+    assert rig.post("/api/jog", axis="X", distance=1, feed=100).status_code == 409
+    rig.wait(lambda s: s["last_job"] and s["status"] == "idle")
+    assert rig.state["last_job"] == {"name": "part.gcode", "stopped": False}
+
+
+def test_pause_resume_cancel(rig):
+    rig.ready()
+    file = rig.upload(LONG)
+    rig.post(f"/api/files/{file['id']}/start")
+    rig.wait(lambda s: s["status"] == "processing")
+    assert rig.post("/api/job/cancel").status_code == 409
+    assert rig.post("/api/job/pause").status_code == 200
+    rig.wait(lambda s: s["status"] == "paused")
+    assert rig.post("/api/job/resume").status_code == 200
+    rig.wait(lambda s: s["status"] == "processing")
+    rig.post("/api/job/pause")
+    rig.wait(lambda s: s["status"] == "paused")
+    assert rig.post("/api/job/cancel").status_code == 200
+    rig.wait(lambda s: s["status"] == "idle" and s["last_job"]["stopped"])
+
+
+def test_blocked_and_unhomed_jobs_do_not_start(rig):
+    rig.login()
+    rig.wait(lambda s: s["status"] == "idle")
+    rig.post("/api/control/take")
+    good, bad = rig.upload(GOOD), rig.upload("G90\nG21\nG1 X900 F100\n")
+    warn = rig.upload("G1 X5 F100\n")
+    assert "Home all" in rig.post(f"/api/files/{good['id']}/start").json()["detail"]
+    rig.ready()
+    assert "did not pass" in rig.post(f"/api/files/{bad['id']}/start", accept_warnings=True).json()["detail"]
+    assert "warnings" in rig.post(f"/api/files/{warn['id']}/start").json()["detail"]
+    assert not any("M32" in s for s in rig.machine.sent)
+
+
+def test_duet_limits_override_the_config(rig):
+    rig.ready()
+    file = rig.upload(GOOD)
+    rig.machine.axes = [{**a, "max": 3} if a["letter"] == "X" else a for a in rig.machine.axes]
+    rig.wait(lambda s: s["axes"][0]["max"] == 3)
+    assert "range set on the Duet" in rig.post(f"/api/files/{file['id']}/start").json()["detail"]
+
+
+def test_stop_by_a_viewer_then_reset(rig):
+    rig.ready()
+    file = rig.upload(LONG)
+    rig.post(f"/api/files/{file['id']}/start")
+    rig.wait(lambda s: s["status"] == "processing")
+    token = dict(rig.client.cookies)
+    rig.client.cookies.clear()
+    assert rig.post("/api/stop").status_code == 200
+    rig.wait(lambda s: s["status"] == "halted")
+    rig.client.cookies.update(token)
+    assert rig.post("/api/jog", axis="X", distance=1, feed=100).status_code == 409
+    assert rig.post("/api/reset").status_code == 200
+    state = rig.wait(lambda s: s["status"] == "idle")
+    assert not any(a["homed"] for a in state["axes"])
+
+
+def test_stop_during_upload_prevents_start(rig, monkeypatch):
+    import asyncio
+    rig.ready()
+    file = rig.upload(GOOD)
+    duet = rig.client.app.state.control.duet
+    original = duet.upload
+
+    async def slow(*args):
+        await original(*args)
+        await asyncio.sleep(0.5)
+
+    monkeypatch.setattr(duet, "upload", slow)
+    rig.post(f"/api/files/{file['id']}/start")
+    rig.post("/api/stop")
+    rig.wait(lambda s: s["transfer"] is None)
+    assert not any("M32" in s for s in rig.machine.sent)
+
+
+def test_bad_uploads(rig):
+    headers = {"X-Adam": "1"}
+    assert rig.client.post("/api/files?name=a.gcode", content="G1", headers=headers).status_code == 401
+    rig.login()
+    assert rig.client.post("/api/files?name=a.exe", content="G1", headers=headers).status_code == 400
+    assert rig.client.post("/api/files?name=a.gcode", content="", headers=headers).status_code == 400
+    assert rig.upload(GOOD, "../../evil\".gcode")["name"] == "evil_.gcode"
+
+
+def test_lost_page_gives_up_control(rig, monkeypatch):
+    monkeypatch.setattr("adam.control.RELEASE_AFTER", 0.2)
+    rig.login()
+    rig.post("/api/control/take")
+    rig.wait(lambda s: s["holder"] is None)
+
+
+def test_duet_offline_and_back(rig):
+    rig.ready()
+    http = rig.client.app.state.control.duet.http
+    good, http._transport = http._transport, None
+    rig.wait(lambda s: s["status"] == "disconnected")
+    assert rig.post("/api/jog", axis="X", distance=1, feed=100).status_code == 409
+    http._transport = good
+    rig.wait(lambda s: s["status"] == "idle")

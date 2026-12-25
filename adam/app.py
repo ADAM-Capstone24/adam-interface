@@ -1,0 +1,316 @@
+"""Web server: pages, REST actions and the live WebSocket."""
+import asyncio
+import hashlib
+import hmac
+import json
+import secrets
+import shutil
+import time
+import zlib
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import config
+from .control import Control, Refused
+from .duet import Duet, DuetError
+from .library import EXTENSIONS, Library, safe_name
+
+SESSION_HOURS = 12
+COOKIE = "adam_session"
+
+
+def hash_password(password: str, salt: str | None = None) -> str:
+    salt = salt or secrets.token_hex(16)
+    digest = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1)
+    return f"{salt}:{digest.hex()}"
+
+
+def password_ok(password: str, stored: str) -> bool:
+    return hmac.compare_digest(hash_password(password, stored.split(":")[0]), stored)
+
+
+class Login(BaseModel):
+    name: str
+    password: str
+
+
+class Take(BaseModel):
+    force: bool = False
+
+
+class Jog(BaseModel):
+    axis: str
+    distance: float
+    feed: float
+
+
+class Home(BaseModel):
+    axes: list[str] = []
+
+
+class Start(BaseModel):
+    accept_warnings: bool = False
+
+
+class Answer(BaseModel):
+    ok: bool
+
+
+def create_app(cfg: dict, data: Path, password_hash: str | None = None,
+               demo: bool = False, transport=None) -> FastAPI:
+    data.mkdir(parents=True, exist_ok=True)
+    sessions: dict[str, dict] = {}
+    pages: dict[WebSocket, dict] = {}
+    failures: list[float] = []
+    max_viewers = cfg["server"]["max_viewers"]
+    max_upload = cfg["server"]["max_upload_mb"] * 1024 * 1024
+
+    def viewers():
+        return len(pages), {p["token"] for p in pages.values() if p["token"]}
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        library = Library(data, config.check_rules(cfg))
+        duet = Duet(cfg["duet"]["url"], cfg["duet"]["password"], transport)
+        control = Control(cfg, duet, library, demo)
+        app.state.library, app.state.control = library, control
+        library.recheck_outdated()
+        poller = asyncio.create_task(control.run(viewers))
+        yield
+        poller.cancel()
+        if control.transfer_task:
+            control.transfer_task.cancel()
+        await asyncio.gather(poller, *filter(None, [control.transfer_task]), return_exceptions=True)
+        await duet.close()
+        library.close()
+
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.exception_handler(Refused)
+    async def refused(request, exc):
+        return JSONResponse({"detail": str(exc)}, 409)
+
+    @app.exception_handler(DuetError)
+    async def duet_error(request, exc):
+        return JSONResponse({"detail": str(exc)}, 502)
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        # Another website cannot send this header, so it cannot trigger actions.
+        if request.method not in ("GET", "HEAD") and request.headers.get("x-adam") != "1":
+            return JSONResponse({"detail": "Missing X-Adam header"}, 403)
+        response = await call_next(request)
+        response.headers.setdefault("Cache-Control", "no-cache")
+        return response
+
+    def session_of(token: str | None) -> dict | None:
+        session = sessions.get(token or "")
+        if session and session["expires"] < time.time():
+            del sessions[token]
+            return None
+        return session
+
+    def operator(request: Request) -> dict:
+        session = session_of(request.cookies.get(COOKIE))
+        if not session:
+            raise HTTPException(401, "Log in first")
+        return session
+
+    Operator = Depends(operator)
+
+    def control() -> Control:
+        return app.state.control
+
+    def library() -> Library:
+        return app.state.library
+
+    # --- session -------------------------------------------------------------
+    @app.post("/api/login")
+    async def login(body: Login, request: Request, response: Response):
+        if not password_hash:
+            raise HTTPException(503, "No operator password is set on the Pi yet")
+        now = time.time()
+        failures[:] = [t for t in failures if now - t < 60]
+        if len(failures) >= 10:
+            raise HTTPException(429, "Too many attempts, wait a minute")
+        name = " ".join(body.name.split())[:30]
+        if not name:
+            raise HTTPException(400, "Enter your name")
+        if not await asyncio.to_thread(password_ok, body.password, password_hash):
+            failures.append(now)
+            raise HTTPException(403, "Wrong password")
+        old = request.cookies.get(COOKIE, "")
+        if sessions.pop(old, None):
+            control().release(old, "Logged in again")
+        token = secrets.token_urlsafe(32)
+        sessions[token] = {"token": token, "name": name, "expires": now + SESSION_HOURS * 3600}
+        response.set_cookie(COOKIE, token, max_age=SESSION_HOURS * 3600,
+                            httponly=True, samesite="strict")
+        library().log(name, "Logged in")
+        return {"name": name}
+
+    @app.post("/api/logout")
+    async def logout(response: Response, me=Operator):
+        control().release(me["token"])
+        sessions.pop(me["token"], None)
+        response.delete_cookie(COOKIE)
+        return {}
+
+    # --- machine -------------------------------------------------------------
+    @app.post("/api/control/take")
+    async def take(body: Take, me=Operator):
+        control().take(me["token"], me["name"], body.force)
+        return {}
+
+    @app.post("/api/control/release")
+    async def release(me=Operator):
+        control().release(me["token"])
+        return {}
+
+    @app.post("/api/stop")
+    async def stop(request: Request):
+        session = session_of(request.cookies.get(COOKIE))
+        await control().stop(session["name"] if session else "Viewer")
+        return {}
+
+    @app.post("/api/reset")
+    async def reset(me=Operator):
+        await control().reset(me["token"])
+        return {}
+
+    @app.post("/api/jog")
+    async def jog(body: Jog, me=Operator):
+        await control().jog(me["token"], body.axis, body.distance, body.feed)
+        return {}
+
+    @app.post("/api/home")
+    async def home(body: Home, me=Operator):
+        await control().home(me["token"], body.axes)
+        return {}
+
+    @app.post("/api/job/{action}")
+    async def job(action: str, me=Operator):
+        if action not in ("pause", "resume", "cancel"):
+            raise HTTPException(404)
+        await control().job_command(me["token"], action)
+        return {}
+
+    @app.post("/api/answer")
+    async def answer(body: Answer, me=Operator):
+        await control().answer(me["token"], body.ok)
+        return {}
+
+    # --- files ---------------------------------------------------------------
+    @app.get("/api/files")
+    async def files():
+        return library().all()
+
+    @app.post("/api/files")
+    async def upload(request: Request, name: str, me=Operator):
+        clean = safe_name(name)
+        if not clean.lower().endswith(EXTENSIONS):
+            raise HTTPException(400, f"Only {', '.join(EXTENSIONS)} files are accepted")
+        file_id, part = library().new_part()
+        size = crc = 0
+        try:
+            with part.open("wb") as f:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > max_upload:
+                        raise HTTPException(413, f"Files are limited to {max_upload >> 20} MB")
+                    if shutil.disk_usage(data).free < 200 * 1024 * 1024:
+                        raise HTTPException(507, "The Pi is almost out of storage")
+                    crc = zlib.crc32(chunk, crc)
+                    f.write(chunk)
+            if not size:
+                raise HTTPException(400, "The file is empty")
+            library().add(file_id, part, clean, size, f"{crc:08x}", me["name"])
+        finally:
+            part.unlink(missing_ok=True)
+        library().log(me["name"], f"Uploaded {clean}")
+        return library().get(file_id)
+
+    def find(file_id: str) -> dict:
+        file = library().get(file_id)
+        if not file:
+            raise HTTPException(404, "File not found")
+        return file
+
+    @app.delete("/api/files/{file_id}")
+    async def delete(file_id: str, me=Operator):
+        file = find(file_id)
+        transfer = control().transfer
+        if transfer and transfer["id"] == file_id:
+            raise Refused("This file is being sent to the machine")
+        library().delete(file_id)
+        library().log(me["name"], f"Deleted {file['name']}")
+        return {}
+
+    @app.post("/api/files/{file_id}/start")
+    async def start(file_id: str, body: Start, me=Operator):
+        control().start(me["token"], find(file_id), body.accept_warnings)
+        return {}
+
+    # --- live updates --------------------------------------------------------
+    @app.websocket("/ws")
+    async def live(ws: WebSocket):
+        await ws.accept()
+        token = ws.cookies.get(COOKIE)
+        if not session_of(token):
+            token = None
+        # The limit protects the Pi; operators must always be able to get in.
+        if len(pages) >= max_viewers and not token:
+            await ws.close(4429)
+            return
+        pages[ws] = {"token": token}
+        control().bump()
+
+        async def send():
+            await ws.send_text(json.dumps({"type": "setup", "motion": cfg["motion"]}))
+            log_seen, files_seen = 0, None
+            while True:
+                version = control().version
+                session = session_of(token)
+                holder = control().holder
+                state = control().snapshot()
+                state["viewers"] = [len(pages), max_viewers]
+                state["you"] = {
+                    "name": session["name"] if session else None,
+                    "control": bool(session and holder and holder["token"] == token),
+                }
+                await ws.send_text(json.dumps({"type": "state", "state": state}))
+                log = [e for e in library().recent_log() if e["id"] > log_seen]
+                if log:
+                    log_seen = log[-1]["id"]
+                    await ws.send_text(json.dumps({"type": "log", "entries": log}))
+                files = json.dumps({"type": "files", "files": library().all()})
+                if files != files_seen:
+                    files_seen = files
+                    await ws.send_text(files)
+                await asyncio.sleep(0.1)  # at most ten updates a second
+                await control().changed(version, 2)
+
+        async def receive():
+            while True:
+                await ws.receive_text()
+
+        tasks = [asyncio.create_task(send()), asyncio.create_task(receive())]
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in tasks:
+                task.cancel()
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            pages.pop(ws, None)
+            control().bump()
+            for r in results:
+                if isinstance(r, Exception) and not isinstance(r, (WebSocketDisconnect, RuntimeError)):
+                    raise r
+
+    app.mount("/", StaticFiles(directory=Path(__file__).parent / "web", html=True))
+    return app
