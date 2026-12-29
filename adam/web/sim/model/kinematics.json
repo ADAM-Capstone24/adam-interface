@@ -1,0 +1,1616 @@
+{
+ "schema": "adam-kinematics-1",
+ "units": {
+  "length": "mm",
+  "angle": "deg"
+ },
+ "labels": "Every value is one of: measured (from the CAD geometry), assumed (not provable from the CAD), chosen (a project decision that can be changed).",
+ "cad_frame": {
+  "x": "right, facing the front of the machine",
+  "y": "back, toward the electrical box",
+  "z": "up",
+  "handedness": "right"
+ },
+ "machine_frame": {
+  "status": "chosen",
+  "origin_in_cad_mm": [
+   10.0,
+   20.0,
+   77.0
+  ],
+  "meaning": "X0 Y0 (U0 V0) is the front-left corner of the 300 x 300 forming area, centred in the 400 x 400 clamp opening. Z0 (W0) is the flat clamp plate surface the clamps are fixed to (measured, CAD Z = 77.000).",
+  "conversion": "cad = machine + [10.0, 20.0, 77.0]",
+  "both_sides_share_this_frame": true,
+  "axis_value_meaning": "X/Y/U/V = tool tip centre. Z = lowest point of the top tool. W = highest point of the bottom tool. All with tool length 94.42 mm and offset 0. +W is up, so the bottom tool approaches the sheet with +W."
+ },
+ "glb": {
+  "file": "machine.glb",
+  "vertex_units": "mm, in the CAD frame (Z up)",
+  "root_node": "machine: scale 0.001 and -90 deg about X, so the loaded scene is in metres with Y up, as glTF expects",
+  "to_use_mm_z_up": "reset the root node transform to identity",
+  "pose": "exported at the home value of every joint",
+  "hierarchy": "nested by movement: frame > top_y > top_x > top_z > tool_mount_top, frame > bottom_v > bottom_u > bottom_w > tool_mount_bottom, frame > clamp > clamp_width, and each toggle under the plate it is bolted to. Moving a node carries everything on it.",
+  "move_an_axis": "node.position[direction] = axis value - home (mm, inside the root node; these nodes sit at 0 when exported)",
+  "rotate": "box_door, toggle_NN_arm and toggle_NN_handle have their origin on the pivot: set their rotation about the axis given here",
+  "extensions": "none"
+ },
+ "groups": {
+  "frame": {
+   "node": "frame",
+   "node_prefix": "frame_",
+   "parent": null,
+   "color": "#8c9196",
+   "nodes": [
+    "frame_V_linear_motor_L",
+    "frame_V_linear_motor_R",
+    "frame_V_motor_L",
+    "frame_V_motor_R",
+    "frame_Y_linear_motor_L",
+    "frame_Y_linear_motor_R",
+    "frame_Y_motor_L",
+    "frame_Y_motor_R",
+    "frame_bottom_U_plate_L",
+    "frame_bottom_U_plate_R",
+    "frame_bottom_U_plate_rear",
+    "frame_bottom_base_plate_L",
+    "frame_bottom_base_plate_R",
+    "frame_bottom_cross_front",
+    "frame_bottom_cross_rear",
+    "frame_bottom_rail_L",
+    "frame_bottom_rail_R",
+    "frame_box_connectors",
+    "frame_box_din_rail_1",
+    "frame_box_din_rail_2",
+    "frame_box_estop",
+    "frame_box_power_supply_EDR120",
+    "frame_box_power_supply_main",
+    "frame_box_stepper_driver_1",
+    "frame_box_stepper_driver_2",
+    "frame_box_stepper_driver_3",
+    "frame_box_stepper_driver_4",
+    "frame_box_stepper_driver_5",
+    "frame_box_stepper_driver_6",
+    "frame_box_stepper_driver_7",
+    "frame_box_stepper_driver_8",
+    "frame_box_terminal_blocks",
+    "frame_box_wall_back",
+    "frame_box_wall_bottom",
+    "frame_box_wall_left",
+    "frame_box_wall_right",
+    "frame_box_wall_top",
+    "frame_cal_Part_3",
+    "frame_cal_Part_4",
+    "frame_cal_Part_5",
+    "frame_cal_Part_6",
+    "frame_cal_Part_7",
+    "frame_cal_bar",
+    "frame_cal_body",
+    "frame_cal_pin",
+    "frame_cal_pin_2",
+    "frame_cal_sensor_board",
+    "frame_caster_front_L",
+    "frame_caster_front_R",
+    "frame_caster_rear_L",
+    "frame_caster_rear_R",
+    "frame_front_bar",
+    "frame_post_front_L",
+    "frame_post_front_R",
+    "frame_post_rear_L",
+    "frame_post_rear_R",
+    "frame_side_plate_L",
+    "frame_side_plate_R",
+    "frame_side_rail_L",
+    "frame_side_rail_R",
+    "frame_top_U_plate_L",
+    "frame_top_U_plate_R",
+    "frame_top_U_plate_rear",
+    "frame_top_bar_rear",
+    "frame_top_base_plate_L",
+    "frame_top_base_plate_R",
+    "frame_top_rail_L",
+    "frame_top_rail_R"
+   ]
+  },
+  "clamp": {
+   "node": "clamp",
+   "node_prefix": "clamp_",
+   "parent": "frame",
+   "color": "#3fa34d",
+   "nodes": [
+    "clamp_plate_front",
+    "clamp_plate_left",
+    "clamp_plate_rear_corner_L",
+    "clamp_plate_rear_corner_R",
+    "clamp_plate_right"
+   ]
+  },
+  "clamp_width": {
+   "node": "clamp_width",
+   "node_prefix": "clamp_width_",
+   "parent": "clamp",
+   "color": "#8fd694",
+   "nodes": [
+    "clamp_width_bar",
+    "clamp_width_plate"
+   ]
+  },
+  "top_y": {
+   "node": "top_y",
+   "node_prefix": "top_y_",
+   "parent": "frame",
+   "color": "#1f3a93",
+   "nodes": [
+    "top_y_back_plate_L",
+    "top_y_back_plate_R",
+    "top_y_bracket_L",
+    "top_y_bracket_R",
+    "top_y_carriage_L",
+    "top_y_carriage_R",
+    "top_y_linear_motor",
+    "top_y_motor"
+   ]
+  },
+  "top_x": {
+   "node": "top_x",
+   "node_prefix": "top_x_",
+   "parent": "top_y",
+   "color": "#6fb7e9",
+   "nodes": [
+    "top_x_carriage",
+    "top_x_linear_motor",
+    "top_x_motor",
+    "top_x_mounting_plate"
+   ]
+  },
+  "top_z": {
+   "node": "top_z",
+   "node_prefix": "top_z_",
+   "parent": "top_x",
+   "color": "#8e44ad",
+   "nodes": [
+    "top_z_carriage",
+    "top_z_load_cell_plate",
+    "top_z_slide_plate",
+    "top_z_tool_holder_neck",
+    "top_z_tool_holder_nose"
+   ]
+  },
+  "bottom_v": {
+   "node": "bottom_v",
+   "node_prefix": "bottom_v_",
+   "parent": "frame",
+   "color": "#c0392b",
+   "nodes": [
+    "bottom_v_back_plate_L",
+    "bottom_v_back_plate_R",
+    "bottom_v_bracket_L",
+    "bottom_v_bracket_R",
+    "bottom_v_carriage_L",
+    "bottom_v_carriage_R",
+    "bottom_v_linear_motor",
+    "bottom_v_motor"
+   ]
+  },
+  "bottom_u": {
+   "node": "bottom_u",
+   "node_prefix": "bottom_u_",
+   "parent": "bottom_v",
+   "color": "#e67e22",
+   "nodes": [
+    "bottom_u_carriage",
+    "bottom_u_linear_motor",
+    "bottom_u_motor",
+    "bottom_u_mounting_plate"
+   ]
+  },
+  "bottom_w": {
+   "node": "bottom_w",
+   "node_prefix": "bottom_w_",
+   "parent": "bottom_u",
+   "color": "#f1c40f",
+   "nodes": [
+    "bottom_w_carriage",
+    "bottom_w_load_cell_plate",
+    "bottom_w_slide_plate",
+    "bottom_w_tool_holder_neck",
+    "bottom_w_tool_holder_nose"
+   ]
+  },
+  "box_door": {
+   "node": "box_door",
+   "node_prefix": "box_door_",
+   "parent": "frame",
+   "color": "#b9bec4",
+   "nodes": [
+    "box_door_board_Duet_1XD_1",
+    "box_door_board_Duet_1XD_2",
+    "box_door_main_board_Duet_6XD",
+    "box_door_panel"
+   ]
+  }
+ },
+ "axes": [
+  {
+   "name": "top_y",
+   "gcode_letter": "Y",
+   "type": "prismatic",
+   "parent": "frame",
+   "child": "top_y",
+   "direction": [
+    0,
+    1,
+    0
+   ],
+   "units": "mm",
+   "limits": [
+    -85.44,
+    464.56
+   ],
+   "limits_source": "stroke assumed from part name; end stops not modelled",
+   "mechanical_travel_centred": [
+    -85.44,
+    464.56
+   ],
+   "stroke_mm": 550,
+   "home": 463.065,
+   "exported_pose_value": 463.065,
+   "cad_coordinate_minus_axis_value": 20.0,
+   "stroke_source": "assumed: read from the actuator part name, centred in the measured rail",
+   "node": "top_y"
+  },
+  {
+   "name": "top_x",
+   "gcode_letter": "X",
+   "type": "prismatic",
+   "parent": "top_y",
+   "child": "top_x",
+   "direction": [
+    1,
+    0,
+    0
+   ],
+   "units": "mm",
+   "limits": [
+    -20.0,
+    321.4
+   ],
+   "limits_source": "lower end raised from -28.60: measured contact with the left Y limit sensors and the X beam bracket below about -21",
+   "mechanical_travel_centred": [
+    -28.6,
+    321.4
+   ],
+   "stroke_mm": 350,
+   "home": 261.992,
+   "exported_pose_value": 261.992,
+   "cad_coordinate_minus_axis_value": 10.0,
+   "stroke_source": "assumed: read from the actuator part name, centred in the measured rail",
+   "node": "top_x"
+  },
+  {
+   "name": "top_z",
+   "gcode_letter": "Z",
+   "type": "prismatic",
+   "parent": "top_x",
+   "child": "top_z",
+   "direction": [
+    0,
+    0,
+    1
+   ],
+   "units": "mm",
+   "limits": [
+    -86.67,
+    63.33
+   ],
+   "limits_source": "stroke assumed from part name; end stops not modelled",
+   "mechanical_travel_centred": [
+    -86.67,
+    63.33
+   ],
+   "stroke_mm": 150,
+   "home": -62.61,
+   "exported_pose_value": -62.61,
+   "cad_coordinate_minus_axis_value": 77.0,
+   "stroke_source": "assumed: read from the actuator part name, centred in the measured rail",
+   "node": "top_z"
+  },
+  {
+   "name": "bottom_v",
+   "gcode_letter": "V",
+   "type": "prismatic",
+   "parent": "frame",
+   "child": "bottom_v",
+   "direction": [
+    0,
+    1,
+    0
+   ],
+   "units": "mm",
+   "limits": [
+    -85.44,
+    464.56
+   ],
+   "limits_source": "stroke assumed from part name; end stops not modelled",
+   "mechanical_travel_centred": [
+    -85.44,
+    464.56
+   ],
+   "stroke_mm": 550,
+   "home": 456.399,
+   "exported_pose_value": 456.399,
+   "cad_coordinate_minus_axis_value": 20.0,
+   "stroke_source": "assumed: read from the actuator part name, centred in the measured rail",
+   "node": "bottom_v"
+  },
+  {
+   "name": "bottom_u",
+   "gcode_letter": "U",
+   "type": "prismatic",
+   "parent": "bottom_v",
+   "child": "bottom_u",
+   "direction": [
+    1,
+    0,
+    0
+   ],
+   "units": "mm",
+   "limits": [
+    -29.0,
+    320.1
+   ],
+   "limits_source": "lower end raised from -29.90: measured 0.1 mm contact between the W mounting plate and the left V actuator",
+   "mechanical_travel_centred": [
+    -29.9,
+    320.1
+   ],
+   "stroke_mm": 350,
+   "home": -27.15,
+   "exported_pose_value": -27.15,
+   "cad_coordinate_minus_axis_value": 10.0,
+   "stroke_source": "assumed: read from the actuator part name, centred in the measured rail",
+   "node": "bottom_u"
+  },
+  {
+   "name": "bottom_w",
+   "gcode_letter": "W",
+   "type": "prismatic",
+   "parent": "bottom_u",
+   "child": "bottom_w",
+   "direction": [
+    0,
+    0,
+    1
+   ],
+   "units": "mm",
+   "limits": [
+    -109.08,
+    43.67
+   ],
+   "limits_source": "lower end is the pose the CAD was drawn in, 2.75 mm beyond the centred stroke",
+   "mechanical_travel_centred": [
+    -106.33,
+    43.67
+   ],
+   "stroke_mm": 150,
+   "home": -109.076,
+   "exported_pose_value": -109.076,
+   "cad_coordinate_minus_axis_value": 77.0,
+   "stroke_source": "assumed: read from the actuator part name, centred in the measured rail",
+   "node": "bottom_w"
+  }
+ ],
+ "reach": {
+  "checked": "X, Y, U, V 0 to 300; Z and W down to -80",
+  "result": "reached by both sides within the assumed strokes",
+  "below_plate_min": {
+   "top": -86.67,
+   "bottom": -109.08
+  },
+  "above_plate_max": {
+   "top": 63.33,
+   "bottom": 43.67
+  },
+  "note": "80 mm of forming upward (above the plate) is NOT reachable: top tool stops at +63.33, bottom tool at +43.67."
+ },
+ "retract": {
+  "Z_min_clear_of_all_closed_clamps": 38,
+  "W_max_clear_of_plate_and_frame": -60,
+  "source": "measured, bounding boxes"
+ },
+ "clamp_width": {
+  "type": "prismatic",
+  "parent": "clamp",
+  "child": "clamp_width",
+  "direction": [
+   0,
+   1,
+   0
+  ],
+  "units": "mm",
+  "value_meaning": "clear distance between front and rear clamp bases = largest sheet depth",
+  "limits": [
+   65.0,
+   482.5
+  ],
+  "limits_source": "upper: measured contact with the calibration station at 483; lower: measured, the closed front and rear clamp arms meet just below 65 (they collide at 60)",
+  "home": 450.4,
+  "carries": [
+   "toggle_18",
+   "toggle_19",
+   "toggle_20",
+   "toggle_21",
+   "toggle_22",
+   "toggle_23"
+  ],
+  "note": "The two rear corner clamps sit on the fixed plate and do not move with the bar.",
+  "node": "clamp_width"
+ },
+ "box_door": {
+  "type": "revolute",
+  "parent": "frame",
+  "child": "box_door",
+  "axis": [
+   0,
+   0,
+   -1
+  ],
+  "pivot_cad_mm": [
+   354.5476,
+   929.8358,
+   -200.0
+  ],
+  "units": "deg",
+  "limits": [
+   0.0,
+   106.9133
+  ],
+  "home": 0,
+  "limits_source": "upper: the open angle in the original CAD. The larger door parts were also checked clear of the frame and box to 180 deg; the real hinge stop is unknown.",
+  "node": "box_door"
+ },
+ "toggle_clamps": {
+  "count": 32,
+  "type": "four-bar toggle; drive the handle",
+  "handle_limits_deg": [
+   0.0,
+   160.0
+  ],
+  "closed": 0,
+  "open": 160,
+  "home": 0,
+  "limits_source": "measured: links start to touch at 165 deg",
+  "rotation": "positive about each axis (right-hand rule) opens the clamp",
+  "rigid_groups": "base, arm (includes the tip), handle. The small link plates are left out.",
+  "arm_angle_vs_handle_angle": [
+   [
+    0,
+    0.0
+   ],
+   [
+    5,
+    0.16
+   ],
+   [
+    10,
+    1.29
+   ],
+   [
+    15,
+    3.06
+   ],
+   [
+    20,
+    5.27
+   ],
+   [
+    25,
+    7.79
+   ],
+   [
+    30,
+    10.54
+   ],
+   [
+    35,
+    13.47
+   ],
+   [
+    40,
+    16.54
+   ],
+   [
+    45,
+    19.7
+   ],
+   [
+    50,
+    22.94
+   ],
+   [
+    55,
+    26.23
+   ],
+   [
+    60,
+    29.56
+   ],
+   [
+    65,
+    32.91
+   ],
+   [
+    70,
+    36.26
+   ],
+   [
+    75,
+    39.61
+   ],
+   [
+    80,
+    42.93
+   ],
+   [
+    85,
+    46.23
+   ],
+   [
+    90,
+    49.48
+   ],
+   [
+    95,
+    52.68
+   ],
+   [
+    100,
+    55.83
+   ],
+   [
+    105,
+    58.9
+   ],
+   [
+    110,
+    61.9
+   ],
+   [
+    115,
+    64.82
+   ],
+   [
+    120,
+    67.66
+   ],
+   [
+    125,
+    70.4
+   ],
+   [
+    130,
+    73.05
+   ],
+   [
+    135,
+    75.61
+   ],
+   [
+    140,
+    78.09
+   ],
+   [
+    145,
+    80.48
+   ],
+   [
+    150,
+    82.79
+   ],
+   [
+    155,
+    85.04
+   ],
+   [
+    160,
+    87.22
+   ]
+  ],
+  "clamps": [
+   {
+    "name": "toggle_01",
+    "node": "toggle_01",
+    "mounted_on": "clamp",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "base_node": "toggle_01_base",
+    "arm_node": "toggle_01_arm",
+    "arm_pivot_cad_mm": [
+     -48.05,
+     -69.2588,
+     90.0
+    ],
+    "handle_node": "toggle_01_handle",
+    "handle_pivot_cad_mm": [
+     -48.05,
+     -76.0588,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_01_arm_tip_foot",
+     "toggle_01_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_02",
+    "node": "toggle_02",
+    "mounted_on": "clamp",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "base_node": "toggle_02_base",
+    "arm_node": "toggle_02_arm",
+    "arm_pivot_cad_mm": [
+     11.379,
+     -69.2588,
+     90.0
+    ],
+    "handle_node": "toggle_02_handle",
+    "handle_pivot_cad_mm": [
+     11.379,
+     -76.0588,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_02_arm_tip_foot",
+     "toggle_02_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_03",
+    "node": "toggle_03",
+    "mounted_on": "clamp",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "base_node": "toggle_03_base",
+    "arm_node": "toggle_03_arm",
+    "arm_pivot_cad_mm": [
+     70.808,
+     -69.2588,
+     90.0
+    ],
+    "handle_node": "toggle_03_handle",
+    "handle_pivot_cad_mm": [
+     70.808,
+     -76.0588,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_03_arm_tip_foot",
+     "toggle_03_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_04",
+    "node": "toggle_04",
+    "mounted_on": "clamp",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "base_node": "toggle_04_base",
+    "arm_node": "toggle_04_arm",
+    "arm_pivot_cad_mm": [
+     130.237,
+     -69.2588,
+     90.0
+    ],
+    "handle_node": "toggle_04_handle",
+    "handle_pivot_cad_mm": [
+     130.237,
+     -76.0588,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_04_arm_tip_foot",
+     "toggle_04_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_05",
+    "node": "toggle_05",
+    "mounted_on": "clamp",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "base_node": "toggle_05_base",
+    "arm_node": "toggle_05_arm",
+    "arm_pivot_cad_mm": [
+     189.666,
+     -69.2588,
+     90.0
+    ],
+    "handle_node": "toggle_05_handle",
+    "handle_pivot_cad_mm": [
+     189.666,
+     -76.0588,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_05_arm_tip_foot",
+     "toggle_05_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_06",
+    "node": "toggle_06",
+    "mounted_on": "clamp",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "base_node": "toggle_06_base",
+    "arm_node": "toggle_06_arm",
+    "arm_pivot_cad_mm": [
+     249.095,
+     -69.2588,
+     90.0
+    ],
+    "handle_node": "toggle_06_handle",
+    "handle_pivot_cad_mm": [
+     249.095,
+     -76.0588,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_06_arm_tip_foot",
+     "toggle_06_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_07",
+    "node": "toggle_07",
+    "mounted_on": "clamp",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "base_node": "toggle_07_base",
+    "arm_node": "toggle_07_arm",
+    "arm_pivot_cad_mm": [
+     308.524,
+     -69.2588,
+     90.0
+    ],
+    "handle_node": "toggle_07_handle",
+    "handle_pivot_cad_mm": [
+     308.524,
+     -76.0588,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_07_arm_tip_foot",
+     "toggle_07_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_08",
+    "node": "toggle_08",
+    "mounted_on": "clamp",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "base_node": "toggle_08_base",
+    "arm_node": "toggle_08_arm",
+    "arm_pivot_cad_mm": [
+     367.953,
+     -69.2588,
+     90.0
+    ],
+    "handle_node": "toggle_08_handle",
+    "handle_pivot_cad_mm": [
+     367.953,
+     -76.0588,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_08_arm_tip_foot",
+     "toggle_08_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_09",
+    "node": "toggle_09",
+    "mounted_on": "clamp",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "base_node": "toggle_09_base",
+    "arm_node": "toggle_09_arm",
+    "arm_pivot_cad_mm": [
+     399.2588,
+     -10.05,
+     90.0
+    ],
+    "handle_node": "toggle_09_handle",
+    "handle_pivot_cad_mm": [
+     406.0588,
+     -10.05,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_09_arm_tip_foot",
+     "toggle_09_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_10",
+    "node": "toggle_10",
+    "mounted_on": "clamp",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "base_node": "toggle_10_base",
+    "arm_node": "toggle_10_arm",
+    "arm_pivot_cad_mm": [
+     399.2588,
+     41.379,
+     90.0
+    ],
+    "handle_node": "toggle_10_handle",
+    "handle_pivot_cad_mm": [
+     406.0588,
+     41.379,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_10_arm_tip_foot",
+     "toggle_10_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_11",
+    "node": "toggle_11",
+    "mounted_on": "clamp",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "base_node": "toggle_11_base",
+    "arm_node": "toggle_11_arm",
+    "arm_pivot_cad_mm": [
+     399.2588,
+     92.808,
+     90.0
+    ],
+    "handle_node": "toggle_11_handle",
+    "handle_pivot_cad_mm": [
+     406.0588,
+     92.808,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_11_arm_tip_foot",
+     "toggle_11_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_12",
+    "node": "toggle_12",
+    "mounted_on": "clamp",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "base_node": "toggle_12_base",
+    "arm_node": "toggle_12_arm",
+    "arm_pivot_cad_mm": [
+     399.2588,
+     144.237,
+     90.0
+    ],
+    "handle_node": "toggle_12_handle",
+    "handle_pivot_cad_mm": [
+     406.0588,
+     144.237,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_12_arm_tip_foot",
+     "toggle_12_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_13",
+    "node": "toggle_13",
+    "mounted_on": "clamp",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "base_node": "toggle_13_base",
+    "arm_node": "toggle_13_arm",
+    "arm_pivot_cad_mm": [
+     399.2588,
+     195.666,
+     90.0
+    ],
+    "handle_node": "toggle_13_handle",
+    "handle_pivot_cad_mm": [
+     406.0588,
+     195.666,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_13_arm_tip_foot",
+     "toggle_13_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_14",
+    "node": "toggle_14",
+    "mounted_on": "clamp",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "base_node": "toggle_14_base",
+    "arm_node": "toggle_14_arm",
+    "arm_pivot_cad_mm": [
+     399.2588,
+     247.095,
+     90.0
+    ],
+    "handle_node": "toggle_14_handle",
+    "handle_pivot_cad_mm": [
+     406.0588,
+     247.095,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_14_arm_tip_foot",
+     "toggle_14_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_15",
+    "node": "toggle_15",
+    "mounted_on": "clamp",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "base_node": "toggle_15_base",
+    "arm_node": "toggle_15_arm",
+    "arm_pivot_cad_mm": [
+     399.2588,
+     298.524,
+     90.0
+    ],
+    "handle_node": "toggle_15_handle",
+    "handle_pivot_cad_mm": [
+     406.0588,
+     298.524,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_15_arm_tip_foot",
+     "toggle_15_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_16",
+    "node": "toggle_16",
+    "mounted_on": "clamp",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "base_node": "toggle_16_base",
+    "arm_node": "toggle_16_arm",
+    "arm_pivot_cad_mm": [
+     399.2588,
+     349.953,
+     90.0
+    ],
+    "handle_node": "toggle_16_handle",
+    "handle_pivot_cad_mm": [
+     406.0588,
+     349.953,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_16_arm_tip_foot",
+     "toggle_16_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_17",
+    "node": "toggle_17",
+    "mounted_on": "clamp",
+    "axis": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "base_node": "toggle_17_base",
+    "arm_node": "toggle_17_arm",
+    "arm_pivot_cad_mm": [
+     -47.95,
+     409.2588,
+     90.0
+    ],
+    "handle_node": "toggle_17_handle",
+    "handle_pivot_cad_mm": [
+     -47.95,
+     416.0588,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_17_arm_tip_foot",
+     "toggle_17_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_18",
+    "node": "toggle_18",
+    "mounted_on": "clamp_width",
+    "axis": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "base_node": "toggle_18_base",
+    "arm_node": "toggle_18_arm",
+    "arm_pivot_cad_mm": [
+     11.4764,
+     409.2588,
+     90.0
+    ],
+    "handle_node": "toggle_18_handle",
+    "handle_pivot_cad_mm": [
+     11.4764,
+     416.0588,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_18_arm_tip_foot",
+     "toggle_18_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_19",
+    "node": "toggle_19",
+    "mounted_on": "clamp_width",
+    "axis": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "base_node": "toggle_19_base",
+    "arm_node": "toggle_19_arm",
+    "arm_pivot_cad_mm": [
+     70.9054,
+     409.2588,
+     90.0
+    ],
+    "handle_node": "toggle_19_handle",
+    "handle_pivot_cad_mm": [
+     70.9054,
+     416.0588,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_19_arm_tip_foot",
+     "toggle_19_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_20",
+    "node": "toggle_20",
+    "mounted_on": "clamp_width",
+    "axis": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "base_node": "toggle_20_base",
+    "arm_node": "toggle_20_arm",
+    "arm_pivot_cad_mm": [
+     130.3344,
+     409.2588,
+     90.0
+    ],
+    "handle_node": "toggle_20_handle",
+    "handle_pivot_cad_mm": [
+     130.3344,
+     416.0588,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_20_arm_tip_foot",
+     "toggle_20_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_21",
+    "node": "toggle_21",
+    "mounted_on": "clamp_width",
+    "axis": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "base_node": "toggle_21_base",
+    "arm_node": "toggle_21_arm",
+    "arm_pivot_cad_mm": [
+     189.7634,
+     409.2588,
+     90.0
+    ],
+    "handle_node": "toggle_21_handle",
+    "handle_pivot_cad_mm": [
+     189.7634,
+     416.0588,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_21_arm_tip_foot",
+     "toggle_21_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_22",
+    "node": "toggle_22",
+    "mounted_on": "clamp_width",
+    "axis": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "base_node": "toggle_22_base",
+    "arm_node": "toggle_22_arm",
+    "arm_pivot_cad_mm": [
+     249.1924,
+     409.2588,
+     90.0
+    ],
+    "handle_node": "toggle_22_handle",
+    "handle_pivot_cad_mm": [
+     249.1924,
+     416.0588,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_22_arm_tip_foot",
+     "toggle_22_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_23",
+    "node": "toggle_23",
+    "mounted_on": "clamp_width",
+    "axis": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "base_node": "toggle_23_base",
+    "arm_node": "toggle_23_arm",
+    "arm_pivot_cad_mm": [
+     308.6214,
+     409.2588,
+     90.0
+    ],
+    "handle_node": "toggle_23_handle",
+    "handle_pivot_cad_mm": [
+     308.6214,
+     416.0588,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_23_arm_tip_foot",
+     "toggle_23_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_24",
+    "node": "toggle_24",
+    "mounted_on": "clamp",
+    "axis": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "base_node": "toggle_24_base",
+    "arm_node": "toggle_24_arm",
+    "arm_pivot_cad_mm": [
+     368.05,
+     409.2588,
+     90.0
+    ],
+    "handle_node": "toggle_24_handle",
+    "handle_pivot_cad_mm": [
+     368.05,
+     416.0588,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_24_arm_tip_foot",
+     "toggle_24_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_25",
+    "node": "toggle_25",
+    "mounted_on": "clamp",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "base_node": "toggle_25_base",
+    "arm_node": "toggle_25_arm",
+    "arm_pivot_cad_mm": [
+     -79.2588,
+     -9.953,
+     90.0
+    ],
+    "handle_node": "toggle_25_handle",
+    "handle_pivot_cad_mm": [
+     -86.0588,
+     -9.953,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_25_arm_tip_foot",
+     "toggle_25_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_26",
+    "node": "toggle_26",
+    "mounted_on": "clamp",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "base_node": "toggle_26_base",
+    "arm_node": "toggle_26_arm",
+    "arm_pivot_cad_mm": [
+     -79.2588,
+     41.476,
+     90.0
+    ],
+    "handle_node": "toggle_26_handle",
+    "handle_pivot_cad_mm": [
+     -86.0588,
+     41.476,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_26_arm_tip_foot",
+     "toggle_26_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_27",
+    "node": "toggle_27",
+    "mounted_on": "clamp",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "base_node": "toggle_27_base",
+    "arm_node": "toggle_27_arm",
+    "arm_pivot_cad_mm": [
+     -79.2588,
+     92.905,
+     90.0
+    ],
+    "handle_node": "toggle_27_handle",
+    "handle_pivot_cad_mm": [
+     -86.0588,
+     92.905,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_27_arm_tip_foot",
+     "toggle_27_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_28",
+    "node": "toggle_28",
+    "mounted_on": "clamp",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "base_node": "toggle_28_base",
+    "arm_node": "toggle_28_arm",
+    "arm_pivot_cad_mm": [
+     -79.2588,
+     144.334,
+     90.0
+    ],
+    "handle_node": "toggle_28_handle",
+    "handle_pivot_cad_mm": [
+     -86.0588,
+     144.334,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_28_arm_tip_foot",
+     "toggle_28_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_29",
+    "node": "toggle_29",
+    "mounted_on": "clamp",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "base_node": "toggle_29_base",
+    "arm_node": "toggle_29_arm",
+    "arm_pivot_cad_mm": [
+     -79.2588,
+     195.763,
+     90.0
+    ],
+    "handle_node": "toggle_29_handle",
+    "handle_pivot_cad_mm": [
+     -86.0588,
+     195.763,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_29_arm_tip_foot",
+     "toggle_29_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_30",
+    "node": "toggle_30",
+    "mounted_on": "clamp",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "base_node": "toggle_30_base",
+    "arm_node": "toggle_30_arm",
+    "arm_pivot_cad_mm": [
+     -79.2588,
+     247.192,
+     90.0
+    ],
+    "handle_node": "toggle_30_handle",
+    "handle_pivot_cad_mm": [
+     -86.0588,
+     247.192,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_30_arm_tip_foot",
+     "toggle_30_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_31",
+    "node": "toggle_31",
+    "mounted_on": "clamp",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "base_node": "toggle_31_base",
+    "arm_node": "toggle_31_arm",
+    "arm_pivot_cad_mm": [
+     -79.2588,
+     298.621,
+     90.0
+    ],
+    "handle_node": "toggle_31_handle",
+    "handle_pivot_cad_mm": [
+     -86.0588,
+     298.621,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_31_arm_tip_foot",
+     "toggle_31_arm_tip_rod"
+    ]
+   },
+   {
+    "name": "toggle_32",
+    "node": "toggle_32",
+    "mounted_on": "clamp",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "base_node": "toggle_32_base",
+    "arm_node": "toggle_32_arm",
+    "arm_pivot_cad_mm": [
+     -79.2588,
+     350.05,
+     90.0
+    ],
+    "handle_node": "toggle_32_handle",
+    "handle_pivot_cad_mm": [
+     -86.0588,
+     350.05,
+     99.3
+    ],
+    "tip_nodes": [
+     "toggle_32_arm_tip_foot",
+     "toggle_32_arm_tip_rod"
+    ]
+   }
+  ],
+  "drive": "rotate handle_node by the handle angle and arm_node by the arm angle from the table, both about axis"
+ },
+ "sheet": {
+  "in_glb": false,
+  "status": "chosen placeholder",
+  "size_mm": [
+   450.0,
+   450.0
+  ],
+  "thickness_mm": {
+   "min": 0.5,
+   "default": 1.0,
+   "max": 1.5
+  },
+  "bottom_face_cad_z": 77.0,
+  "bottom_face_machine_z": 0.0,
+  "centre_cad_xy": [
+   160.0,
+   170.0
+  ],
+  "centre_machine_xy": [
+   150.0,
+   150.0
+  ],
+  "rule": "bottom face stays on Z0; the top face is at Z = thickness",
+  "clamp_tip_rule": "raise the tip_nodes of every toggle by (thickness - 1.0) mm",
+  "largest_mm": [
+   450.4,
+   450.4
+  ],
+  "largest_limited_by": "clamp bases, both ways. With the two rear corner clamps unbolted, depth can reach 482.5 (calibration station).",
+  "smallest_mm": {
+   "x": 430,
+   "y": 65
+  },
+  "smallest_limited_by": "x: the left and right clamps are fixed and need the full foot on the sheet; y: bar travel. A sheet shallower than about 430 is not gripped by every side clamp and leaves part of the opening uncovered."
+ },
+ "tools": {
+  "in_glb": false,
+  "swap": "load tool_R3 or tool_R5; same rod turned end for end, so length does not change",
+  "mount": {
+   "top": {
+    "parent": "top_z",
+    "point_cad_mm": [
+     271.992,
+     483.065,
+     108.81
+    ],
+    "tool_minus_z_points": "down",
+    "node": "tool_mount_top"
+   },
+   "bottom": {
+    "parent": "bottom_w",
+    "point_cad_mm": [
+     -17.15,
+     476.399,
+     -126.5
+    ],
+    "tool_minus_z_points": "up: rotate the tool file 180 deg about X",
+    "node": "tool_mount_bottom"
+   }
+  },
+  "files": [
+   {
+    "id": "R3",
+    "file": "tool_r3.glb",
+    "node": "tool_r3",
+    "tip_radius_mm": 3
+   },
+   {
+    "id": "R5",
+    "file": "tool_r5.glb",
+    "node": "tool_r5",
+    "tip_radius_mm": 5
+   }
+  ],
+  "rod_diameter_mm": 25,
+  "rod_length_mm": 145,
+  "tool_length_from_mount_mm": 94.424,
+  "offset": {
+   "limits": [
+    -20.0,
+    20.0
+   ],
+   "status": "assumed range",
+   "meaning": "positive pushes the rod further out of the holder, toward the sheet",
+   "effect": "tool length = 94.42 + offset; top tip Z = axis Z - offset; bottom tip Z = axis W + offset"
+  },
+  "file_frame": "origin at the mounting point (holder nose face on the rod axis), tip along -Z in CAD axes; root node converts to metres and Y up like the machine file",
+  "add_more": "add an entry with a new file, tip radius and length"
+ },
+ "collision": {
+  "note": "adjacent parts that slide on each other always touch as boxes; ignore these pairs",
+  "ignore_group_pairs": [
+   [
+    "top_x",
+    "top_y"
+   ],
+   [
+    "top_z",
+    "top_x"
+   ],
+   [
+    "bottom_u",
+    "bottom_v"
+   ],
+   [
+    "bottom_w",
+    "bottom_u"
+   ],
+   [
+    "tool on tool_mount_top",
+    "top_z"
+   ],
+   [
+    "tool on tool_mount_bottom",
+    "bottom_w"
+   ]
+  ],
+  "also_ignore": "parts within one toggle, a toggle and the plate it is bolted to, and the calibration station when calibrating",
+  "left_out": "limit sensors and flags, corner gusset plates, screws, box hinges"
+ },
+ "node_names": "Names start with the group. Use the hierarchy or the longest matching prefix, because clamp_width_ also starts with clamp_.",
+ "calibration": {
+  "status": "nominal CAD values. The real machine will differ; measured zero offsets and travel limits belong in each machine's own settings, not in this file."
+ },
+ "calibration_station": {
+  "status": "incomplete",
+  "group": "frame",
+  "node_prefix": "frame_cal_",
+  "notes": "Parts are still missing from the CAD. How the station is used and its exact reference points are not known. Its height and position are measured from the CAD as it is now."
+ }
+}

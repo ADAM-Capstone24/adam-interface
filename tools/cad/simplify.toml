@@ -1,0 +1,233 @@
+# How export_sim.py turns the detailed CAD into simple boxes for the simulation.
+# Lengths are mm in the CAD frame: X right, Y back, Z up.
+
+# Every joint is moved to these values before anything is measured.
+[home]
+X = 261.992
+Y = 463.065
+Z = -62.61
+U = -27.15
+V = 456.399
+W = -109.076
+clamp_width = 450.4
+box_door = 0
+top_tool_offset = 0
+bottom_tool_offset = 0
+top_tool_flip = 0
+bottom_tool_flip = 0
+
+# Moving groups. The name must match a top-level component in the CAD, and every
+# node of the group starts with "<name>_".
+[groups]
+frame       = { color = "#8c9196" }
+clamp       = { color = "#3fa34d", parent = "frame" }
+clamp_width = { color = "#8fd694", parent = "clamp" }
+top_y       = { color = "#1f3a93", parent = "frame" }
+top_x       = { color = "#6fb7e9", parent = "top_y" }
+top_z       = { color = "#8e44ad", parent = "top_x" }
+bottom_v    = { color = "#c0392b", parent = "frame" }
+bottom_u    = { color = "#e67e22", parent = "bottom_v" }
+bottom_w    = { color = "#f1c40f", parent = "bottom_u" }
+box_door    = { color = "#b9bec4", parent = "frame" }
+
+[toggle]
+color = "#2e7d32"
+
+# Exported separately, or not at all.
+[not_in_machine]
+components = ["top_tool", "bottom_tool", "sheet", "top_tool_mount", "bottom_tool_mount"]
+
+# Parts matching no rule below become a box of their own when their longest side
+# is at least this long. Smaller ones are skipped. Both are listed by the script.
+[automatic]
+min_size = 15
+
+# Left out on purpose. "match" is tried on the part name, "path" on where it sits.
+[[ignore]]
+match = 'frame_gusset_plate|.*limit_(sensor|flag)|tool_holder_screw|XU_end_block_part_c'
+[[ignore]]
+match = 'hole-cap|3730-(?!BDY|HCV)|Steel-Standoff|box_backplate'
+
+# Rules, first match wins. Parts that get the same name share one box.
+# {lr} L or R of the machine's middle, {fr} front or rear, {tb} top or bottom,
+# {yv} Y or V, {n} numbered from left to right.
+[[part]]
+match = 'frame_bar_front'
+name = 'frame_front_bar'
+[[part]]
+match = 'frame_rail_side'
+name = 'frame_side_rail_{lr}'
+[[part]]
+match = 'frame_post'
+name = 'frame_post_{fr}_{lr}'
+[[part]]
+match = 'frame_side_plate'
+name = 'frame_side_plate_{lr}'
+[[part]]
+group = 'frame'
+match = 'frame_bar_420'
+name = 'frame_cal_bar'
+[[part]]
+match = 'frame_bar_top'
+name = 'frame_top_bar_rear'
+[[part]]
+match = 'frame_rail_long'
+name = 'frame_{tb}_rail_{lr}'
+[[part]]
+match = 'frame_base_plate'
+name = 'frame_{tb}_base_plate_{lr}'
+[[part]]
+match = 'frame_rail_cross'
+name = 'frame_bottom_cross_{fr}'
+[[part]]
+match = 'caster_'
+name = 'frame_caster_{fr}_{lr}'
+[[part]]
+match = 'YV_actuator_(body|end_cap)'
+name = 'frame_{yv}_linear_motor_{lr}'
+[[part]]
+match = 'YV_motor_part'
+name = 'frame_{yv}_motor_{lr}'
+[[part]]
+match = 'frame_U_plate'          # U shape: two arms and a cross bar at the back
+name = 'frame_{tb}_U_plate'
+shape = 'u_plate'
+arm = 95
+back = 60
+
+# Calibration station: every part placed in it is kept as its own box.
+[[part]]
+path = 'CAL_STATION'
+name = 'frame_cal_{part}'
+[[part]]
+group = 'frame'
+match = 'Adam_Calibration_PCB|Molex_AE_6410|C_Elec_8x102'
+name = 'frame_cal_sensor_board'
+
+# Electrical box: walls from the enclosure body, then the contents worth seeing.
+[[part]]
+match = '3730-BDY|box_enclosure_body'
+name = 'frame_box_wall'
+shape = 'open_box'
+wall = 2
+back_offset = 25
+front_trim = 13
+[[part]]
+match = 'box_stepper_driver'
+name = 'frame_box_stepper_driver_{n}'
+[[part]]
+match = 'box_power_supply$'
+name = 'frame_box_power_supply_main'
+[[part]]
+match = 'Part 1 \(19\)|box_power_supply_EDR120'
+name = 'frame_box_power_supply_EDR120'
+[[part]]
+match = 'box_terminal_block'
+name = 'frame_box_terminal_blocks'
+[[part]]
+match = 'din-rail'
+name = 'frame_box_din_rail_{n}'
+[[part]]
+path = 'GX-?1[26]'
+name = 'frame_box_connectors'
+[[part]]
+path = '^frame.*Base-Plate-ASM'
+name = ''                          # small parts inside the drivers and supplies
+
+[[part]]
+group = 'frame'
+match = '[1-4]$'
+name = 'frame_box_estop'
+
+# Door
+[[part]]
+match = '3730-HCV'
+name = 'box_door_panel'
+[[part]]
+path = 'Duet-Main'
+name = 'box_door_main_board_Duet_6XD'
+[[part]]
+path = 'Duet-1XD <1>'
+name = 'box_door_board_Duet_1XD_1'
+[[part]]
+path = 'Duet-1XD <2>'
+name = 'box_door_board_Duet_1XD_2'
+
+# Clamp plate: bars round the 400 x 400 opening, so the opening stays open
+[[part]]
+match = 'clamp_plate_datum'
+name = 'clamp_plate'
+shape = 'boxes'
+boxes = { front = [-91.4, -81.4, 71, 411.4, -30, 77], left = [-91.4, -30, 71, -40, 370, 77], right = [360, -30, 71, 411.4, 370, 77], rear_corner_L = [-91.4, 370, 71, -25, 421.4, 77], rear_corner_R = [345, 370, 71, 411.4, 421.4, 77] }
+[[part]]
+match = 'clamp_width_plate'
+name = 'clamp_width_plate'
+[[part]]
+group = 'clamp_width'
+match = 'frame_bar_420'
+name = 'clamp_width_bar'
+
+# Gantries. {g} is the group name.
+[[part]]
+match = 'YV_actuator_carriage'
+name = '{g}_carriage_{lr}'
+[[part]]
+match = 'XU_beam_bracket'
+name = '{g}_bracket_{lr}'
+[[part]]
+match = 'XU_beam_back_plate'
+name = '{g}_back_plate_{lr}'
+[[part]]
+match = 'XU_actuator_(body|end_cap)|XU_end_block_part_a'
+name = '{g}_linear_motor'
+[[part]]
+match = 'XU_motor|XU_end_block_part_b'
+name = '{g}_motor'
+[[part]]
+match = 'ZW_actuator_(body|end_cap)'
+name = '{g}_linear_motor'
+[[part]]
+match = 'ZW_motor|ZW_end_block_part'
+name = '{g}_motor'
+[[part]]
+match = 'XU_actuator_carriage|ZW_actuator_carriage'
+name = '{g}_carriage'
+[[part]]
+match = 'ZW_mounting_plate'
+name = '{g}_mounting_plate'
+[[part]]
+match = 'tool_slide_plate'
+name = '{g}_slide_plate'
+[[part]]
+match = 'load_cell_plate'
+name = '{g}_load_cell_plate'
+[[part]]
+match = 'tool_holder'
+name = '{g}_tool_holder'
+shape = 'cylinders'                # [radius, from, to] measured from the nose face
+cylinders = { nose = [31.5, 0, 32], neck = [25, 32, 65] }
+
+# Toggle clamp, drawn once in its own component's coordinates. Boxes are
+# [x0, y0, z0, x1, y1, z1], cylinders [x, y, radius, z0, z1].
+[toggle.pivots]
+arm = [399.25876608, -10.05, 90.0]
+handle = [406.05876608, -10.05, 99.3]
+[toggle.boxes]
+base_foot = [385.2, -22.85, 77, 411.4, 2.75, 79]
+base_post = [388, -14.05, 79, 411, -6.05, 102.8]
+arm_bar = [376.4, -12, 86, 403.2, -8.1, 103]
+arm_fork = [354.1, -15.55, 86, 377, -4.55, 104.6]
+handle_lever = [389.5, -12, 95.6, 409.5, -8.1, 112]
+handle_grip = [372.6, -27.55, 105, 390, 7.45, 115.3]
+[toggle.cylinders]                 # drawn for the default 1.0 mm sheet
+arm_tip_foot = [368.04, -10.05, 6.7, 78, 82.5]
+arm_tip_rod = [368.04, -10.05, 2.5, 82.5, 112.6]
+
+# Tools. Each becomes tool_<id>.glb. The rod is turned end for end to swap tips.
+[tool]
+rod_diameter = 25
+rod_length = 145
+half_angle = 20
+[tool.tips]
+r3 = { tip_radius = 3, other_end = 5 }
+r5 = { tip_radius = 5, other_end = 3 }
