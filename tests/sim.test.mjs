@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+// The page's files are modules without a package.json, so load them as text.
+const load = async (name) => import("data:text/javascript;base64,"
+  + (await readFile(new URL(`../adam/web/sim/${name}`, import.meta.url))).toString("base64"));
+const { simulate, poseAt } = await load("gcode.js");
+const { hit, pairs, sweep, widest } = await load("collide.js");
+
+const limits = Object.fromEntries([..."XYZUVW"].map((a) => [a, [-100, 300]]));
+const run = (text) => simulate(text, { limits, park: [0, 0, 50, 0, 0, -50], maxFeed: 3000 });
+const end = (r) => [...r.points.slice(-6)];
+
+test("moves, modes, units and time", () => {
+  const r = run("G21\nG90\nG1 X60 F600 ; note\nG91\nG1 X-10 (back)\nG20\nG1 Y1");
+  assert.deepEqual(end(r).map((v) => +v.toFixed(3)), [50, 25.4, 50, 0, 0, -50]);
+  assert.ok(Math.abs(poseAt(r, 3).pose[0] - 30) < 1e-4);   // 10 mm/s for 3 s
+  assert.equal(r.issues.length, 0);
+});
+
+test("arcs go the right way round", () => {
+  const half = (g) => run(`G90\nG1 X10 Y0 F600\n${g} X-10 Y0 I-10 J0`);
+  const top = (r) => Math.max(...r.points.filter((_, i) => i % 6 === 1));
+  assert.ok(Math.abs(top(half("G3")) - 10) < 0.02);
+  assert.ok(top(half("G2")) < 0.01);
+  assert.ok(Math.abs(run("G90\nG1 X10 F600\nG2 X10 Y0 I-10 J0").seconds - (1 + 2 * Math.PI)) < 0.6);
+});
+
+test("travel ends stop the model, and odd lines are reported", () => {
+  const r = run("G90\nG1 X999 F600\nhello\nG92 X0\nM106");
+  assert.equal(end(r)[0], 300);
+  assert.deepEqual(r.issues.map((i) => i.line), [2, 3, 4, 5]);
+});
+
+const cone = [[0, 0], [3, 3], [40, 12]];
+const tool = (side, x, z) => ({ side, x, y: 0, rings: side === "top"
+  ? cone.map(([v, r]) => [z + v, r]) : cone.map(([v, r]) => [z - v, r]).reverse() });
+
+test("a tool is tested with its real outline", () => {
+  assert.equal(widest(cone, 0, 3), 3);
+  const block = { name: "block", group: "frame", box: [5, -5, 0, 15, 5, 10] };
+  const [pair] = pairs([block], [tool("top", 0, 0)]);
+  assert.equal(hit(pair, [-3, 0, 0, 0, 0, 0]), false);   // beside the narrow tip
+  assert.equal(hit(pair, [2, 0, 0, 0, 0, 0]), true);
+  assert.equal(hit(pair, [2, 0, 11, 0, 0, 0]), false);   // above it
+});
+
+test("the two tools are tested against each other", () => {
+  const [pair] = pairs([], [tool("top", 0, 0), tool("bottom", 0, 0)]);
+  assert.equal(hit(pair, [0, 0, 1, 0, 0, 0]), false);
+  assert.equal(hit(pair, [0, 0, -1, 0, 0, 0]), true);
+  assert.equal(hit(pair, [30, 0, -10, 0, 0, 0]), false);
+});
+
+test("a run is walked in small steps, so thin parts are not jumped over", () => {
+  const wall = { name: "wall", group: "clamp", box: [100, -50, -50, 103, 50, 50] };
+  const found = new Map();
+  const r = run("G90\nG1 Z0 F3000\nG1 X200\nG1 X0");
+  for (const _ of sweep(r, (p) => p, pairs([wall], [tool("top", 0, 0)]), found));
+  assert.equal(found.size, 1);
+  const [only] = found.values();
+  assert.equal(only.line, 3);
+  assert.equal(only.count, 2);
+});

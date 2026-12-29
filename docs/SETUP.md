@@ -113,4 +113,4 @@ Use the update command only between jobs. Unlike the button, it does not check w
 |---|---|
 | `/opt/adam-interface` | The software. Replaced by updates; do not edit |
 | `/etc/adam-interface/local.toml` | This machine's settings |
-| `/var/lib/adam-interface` | Uploaded files, log and password (stored as a hash) |
+| `/var/lib/adam-interface` | Uploaded files, log, password (stored as a hash) and `calibration.json` for the 3D model |

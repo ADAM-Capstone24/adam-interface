@@ -29,6 +29,8 @@ Web interface, hosted on a Raspberry Pi, for a double-sided incremental sheet me
 - `adam/checker.py` G-code file check; raise `VERSION` when its rules change
 - `adam/library.py` stored files and log; `adam/app.py` web server
 - `adam/web/` plain HTML/CSS/JS. No build step, no Node, no CDN: it must work offline
+- `adam/web/sim/` the Simulation page: `sim.js` scene and page, `gcode.js` G-code to positions, `collide.js` collision test, `model/` files made from the CAD by `tools/cad/export_sim.py` (never edit by hand). `docs/SIMULATION.md` explains it
+- `adam/simulation.py` calibration of the 3D model, stored per machine in the data folder. `adam/web/vendor/three.js` is a bundled library
 - `config/machine.toml` defaults for every machine; `config/local.toml` (untracked) or `ADAM_CONFIG` for one machine's values
 - `install.sh` installs and updates a Pi; `deploy/` systemd unit and the `adam-interface` command; `docs/SETUP.md` the guide for people
 - `adam/updates.py` update check and request; root does the work through `deploy/adam-interface-update.*`. `docs/DEVELOPMENT.md` describes the release flow
@@ -39,7 +41,9 @@ Web interface, hosted on a Raspberry Pi, for a double-sided incremental sheet me
 - One repository serves many machines: nothing specific to one machine is committed, and updates never touch its settings or data.
 - Machines update from `main`, so `main` must always be fit to run. A version that does not start is rolled back; keep `/api/update` reporting `commit`, since `install.sh` relies on it.
 - The web service has no admin rights. It may only leave a request file, whose contents root must never read.
-- Never tell the user the check covers tool-to-tool or clamp collisions until it does.
+- Never tell the user the file check covers tool-to-tool or clamp collisions until it does. The collision test on the Simulation page is separate, runs in the browser and does not decide what may run.
+- The Simulation page never sends anything to the Duet. Its calibration changes the model only, not jog or file limits.
+- One machine frame everywhere: zero at the front-left of the forming area on the clamp plate surface; right, back and up positive for both sides, so pressing down is negative Z.
 
 ## Keeping these files current
 When a decision is made or an open question is answered, update `docs/PLAN.md` in the same change. Owner-stated facts go in `docs/CONTEXT.md`; do not mix in assumptions.

@@ -68,7 +68,7 @@ function connect() {
       setup(data.motion);
       loadUpdate();
     }
-    if (data.type === "state") { state = data.state; render(); }
+    if (data.type === "state") { state = data.state; render(); simulation?.live(state); }
     if (data.type === "files") { files = data.files; renderFiles(); }
     if (data.type === "log") renderLog(data.entries);
   };
@@ -88,6 +88,7 @@ function reconnect() {
 }
 function lost(text) {
   state = null;
+  simulation?.live(null);
   $("banner").replaceChildren(text);
   $("banner").className = "bad";
   $("banner").hidden = false;
@@ -367,7 +368,7 @@ function upload(file) {
     $("drop-note").textContent = "It is checked automatically after upload";
     let data = {};
     try { data = JSON.parse(request.responseText); } catch { /* handled below */ }
-    if (request.status === 200) { selected = data.id; renderFiles(); }
+    if (request.status === 200) { selected = data.id; renderFiles(); if (location.hash === "#/simulation") toast(`Saved to Files as ${data.name}`); }
     else toast(typeof data.detail === "string" ? data.detail : "The upload failed");
   };
   request.send(file);
@@ -507,11 +508,35 @@ $("home-all").onclick = async () => {
   if (await ask("Home all axes?", ["All axes will move. Make sure the machine is clear."], "Home all")) act("home", { axes: [] });
 };
 
-const PAGES = ["control", "files", "log", "system"];
+// The 3D page is large, so it loads the first time it is opened.
+let simulation = null;
+let simulationLoading = false;
+async function showSimulation(visible) {
+  if (visible && !simulation && !simulationLoading) {
+    simulationLoading = true;
+    $("simulation").replaceChildren(h("div", { className: "empty", role: "status" }, "Loading the 3D model"));
+    try {
+      const { createSimulation } = await import("./sim/sim.js");
+      simulation = await createSimulation($("simulation"), {
+        h, call, toast, segments, maxFeed: () => motion?.max_feed ?? 3000, loggedIn: () => Boolean(state?.you.name),
+        save: (name, text) => upload(new File([text], name, { type: "text/plain" })),
+      });
+      simulation.live(state);
+    } catch (e) {
+      console.error(e);
+      $("simulation").replaceChildren(h("div", { className: "empty" }, `The 3D view could not start: ${e.message}`));
+    }
+    simulationLoading = false;
+  }
+  simulation?.show(!$("simulation").hidden);
+}
+
+const PAGES = ["control", "files", "simulation", "log", "system"];
 function route() {
   const page = PAGES.find((p) => location.hash === `#/${p}`) ?? "control";
   for (const id of PAGES) $(id).hidden = id !== page;
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.hash === `#/${page}`));
+  showSimulation(page === "simulation");
 }
 addEventListener("hashchange", () => { route(); scrollTo(0, 0); });
 route();

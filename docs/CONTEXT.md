@@ -19,6 +19,14 @@ Stated by the project owner on 2026-12-25 (two messages). Assumptions and propos
 - The machine will be built around late January 2027.
 - CAD exists in other repositories; access available on request.
 
+## Machine facts stated on 2026-12-29
+- Tool reach is 300 x 300 x 80 mm. The sheet needs a 50 mm border and some more to clamp, so sheets are 400 mm to about 450 mm. Thickness 0.5 to 1.5 mm. This replaces the 300 x 300 mm sheet size above.
+- The sheet rests on the flat plate the clamps are fixed to. That surface is the zero; thickness only moves the top of the sheet. A sliding extrusion adjusts for sheet size.
+- X/U positive is right, Y/V back, Z/W up. The owner left the zero positions to us for now and will change them once the machine is measured.
+- One tool rod per side with two ends, 3 mm and 5 mm radius. It is flipped to change tips, and its height in the holder can be adjusted.
+- The 3D model must work as a digital twin: the owner will measure where each axis really starts, ends and has its zero, and set that in the interface.
+- The calibration station in the CAD is missing parts. CAD changes must be easy to bring into the interface and onto the Pis.
+
 ## Network
 - GL.iNet AX3000 Wi-Fi 6 router sits between the main internet and a machine subnetwork.
 - Duet: Ethernet to the router. Raspberry Pi: Wi-Fi to the router.

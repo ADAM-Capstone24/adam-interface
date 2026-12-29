@@ -19,6 +19,7 @@ from . import config
 from .control import Control, Refused
 from .duet import Duet, DuetError
 from .library import EXTENSIONS, Library, safe_name
+from .simulation import Calibration, CalibrationError, CalibrationStore
 from .updates import UpdateError, Updates
 
 SESSION_HOURS = 12
@@ -70,6 +71,7 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
     pages: dict[WebSocket, dict] = {}
     failures: list[float] = []
     updates = app_updates or Updates(data)
+    calibration = CalibrationStore(data)
     max_viewers = cfg["server"]["max_viewers"]
     max_upload = cfg["server"]["max_upload_mb"] * 1024 * 1024
 
@@ -106,6 +108,10 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
     @app.exception_handler(UpdateError)
     async def update_error(request, exc):
         return JSONResponse({"detail": str(exc)}, 502)
+
+    @app.exception_handler(CalibrationError)
+    async def calibration_error(request, exc):
+        return JSONResponse({"detail": str(exc)}, 422)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -229,6 +235,17 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
         updates.request()
         library().log(name, "Started an update")
         return updates.info()
+
+    # --- 3D model --------------------------------------------------------------
+    @app.get("/api/calibration")
+    async def read_calibration():
+        return calibration.read()
+
+    @app.post("/api/calibration")
+    async def write_calibration(body: Calibration, me=Operator):
+        saved = calibration.write(body)
+        library().log(me["name"], "Changed the 3D model calibration")
+        return saved
 
     # --- files ---------------------------------------------------------------
     @app.get("/api/files")

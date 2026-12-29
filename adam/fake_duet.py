@@ -166,7 +166,7 @@ class FakeMachine:
         left = None
         if running and self.job_pos:
             left = running * (size - self.job_pos) / self.job_pos
-        depth = self.pos.get("Z", 0) / 80
+        depth = max(0.0, -self.pos.get("Z", 0)) / 80   # pressing down is negative Z
         return {
             "boards": [{"name": "Simulated 6XD", "firmwareVersion": "simulated"}],
             "job": {

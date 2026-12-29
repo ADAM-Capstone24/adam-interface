@@ -23,6 +23,7 @@ HMI touchscreen ---/                          |                                 
 | 8 | HMI is a separate lightweight page from the same backend | Shared logic, small footprint |
 | 9 | Machine dimensions, limits and axis map live in one config file | Usable by jogging, validation and simulation alike |
 | 10 | A fake Duet server is part of the repo | Development and tests without the machine |
+| 11 | Simplified CAD files live in the repository and are made by one script; what was measured on a machine lives on its Pi | A CAD update reaches every Pi through the normal update and cannot overwrite a machine's calibration |
 
 ## Control and safety
 - The hardwired E-stop is the safety function. Software stop (M112) is a convenience and must be labelled as such.
@@ -50,7 +51,7 @@ Results are pass / warning / blocked, with line numbers. A check applies to one 
 4. **Toolpath preview**, then check 3 (tool gap)
 5. **Deployment: in progress.** Installer, service, updates from the web page with rollback, `docs/SETUP.md` and `docs/DEVELOPMENT.md` written; rehearsed on Ubuntu, not yet on a Pi. Tailscale guide still to do
 6. **Camera** on demand, with its own viewer limit
-7. **3D machine simulation**, check 4 (needs CAD)
+7. **3D machine simulation: first version done.** Sandbox, live view, collision test in the browser, calibration (`docs/SIMULATION.md`). Still to do: check 4 as part of the file check on the Pi, and the real calibration values
 8. **Load recording per job** (live values already show if the Duet reports them)
 9. **Commissioning** on the real machine, late January 2027
 10. **HMI page** (on hold)
@@ -63,6 +64,8 @@ Results are pass / warning / blocked, with line numbers. A check applies to one 
 - Forum report: on a standalone 6XD with active-low external drivers, queued moves could re-enable drivers after M112. Reported fixed in 3.5, with a backport planned for 3.4.7. Confirm firmware version and test. ([thread](https://forum.duet3d.com/topic/33989/movement-after-m112-e-stop))
 
 ## To verify
+- Z and W limits in `config/machine.toml` changed from 0..80 to -80..60 and -105..40, to match the zero on the clamp plate. The Duet's `config.g` must use the same zero and directions.
+- How far a tool can slide in its holder. The model assumes 20 mm each way.
 - Load cells: no built-in HX711/ADS1220 support was found in RRF; analog amplifier or reading on the Pi are candidates.
 - How RRF applies feed rate to combined XYZ + UVW moves.
 - What M37 simulation does and does not check. Assume it is no substitute for our checks.
@@ -82,4 +85,6 @@ Depth steps of 25 microns over 80 mm are 3,200 loops. At 0.6-1.2 m per loop and 
 3. What does the E-stop cut?
 4. A sample file from the slicer, to test the checker against.
 5. RRF version, expansion board model, and `config.g` when it exists.
-6. Real travel limits, feed limits, axis directions, clamp geometry; which CAD repository?
+6. Real travel limits and feed limits. Axis directions are settled (see `CONTEXT.md`); the CAD is `ADAM_SIM.sc` on the owner's computer.
+7. Calibration station: which parts are missing, which points the tools touch, and how its sensors are read.
+8. Where each axis homes. The simulation assumes X, Y, U, V at 0 and both tools fully retracted.

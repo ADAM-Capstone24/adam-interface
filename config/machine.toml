@@ -31,8 +31,10 @@ max_jog_step = 50        # mm
 jog_steps = [0.025, 0.1, 1, 10, 50]
 jog_feeds = [300, 1000, 3000]   # mm/min: slow, normal, fast
 
-# PLACEHOLDER limits taken from the 300 x 300 x 80 mm forming volume, not from
-# measured travel. The Duet's own limits (M208) are also enforced at run time.
+# PLACEHOLDER limits, not measured travel: the 300 x 300 mm forming area, and for
+# Z and W the 80 mm depth plus the retract room found in the CAD. Zero is the
+# front-left corner of that area, on the clamp plate surface; right, back and up
+# are positive on both sides. The Duet's own limits (M208) also apply at run time.
 [[axes]]
 letter = "X"
 side = "top"
@@ -51,8 +53,8 @@ max = 300
 letter = "Z"
 side = "top"
 label = "Up / down"
-min = 0
-max = 80
+min = -80
+max = 60
 
 [[axes]]
 letter = "U"
@@ -72,5 +74,5 @@ max = 300
 letter = "W"
 side = "bottom"
 label = "Up / down"
-min = 0
-max = 80
+min = -105
+max = 40

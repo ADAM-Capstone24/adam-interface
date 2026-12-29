@@ -2,7 +2,7 @@
 
 Web interface for ADAM, a double-sided incremental sheet forming machine. It runs on a Raspberry Pi and talks to the machine's Duet 3 6XD, which does all motion control.
 
-Watch the machine, jog and home it, upload G-code, have it checked, and run it.
+Watch the machine, jog and home it, upload G-code, have it checked, and run it. Try G-code on a 3D model of the machine first ([docs/SIMULATION.md](docs/SIMULATION.md)).
 
 > Tested against a simulated Duet only. The Stop button is a software stop; use the physical E-stop in an emergency.
 
