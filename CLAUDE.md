@@ -2,7 +2,7 @@
 
 Web interface, hosted on a Raspberry Pi, for a double-sided incremental sheet metal forming machine (mechatronics capstone). Replaces Duet Web Control for users.
 
-**Status:** phases 1-3 of `docs/PLAN.md` work against a simulated Duet. Nothing has run on a real Duet or Raspberry Pi yet; the machine is expected around late January 2027.
+**Status:** phases 1-3 of `docs/PLAN.md` work against a simulated Duet. It is installed on a real Pi (`adam.local`), but has not run with a real Duet; the machine is expected around late January 2027.
 
 ## Read first
 - `docs/CONTEXT.md`: machine facts and requirements, as stated by the owner
@@ -27,7 +27,8 @@ Web interface, hosted on a Raspberry Pi, for a double-sided incremental sheet me
 - `adam/duet.py` Duet HTTP client; `adam/fake_duet.py` simulated Duet
 - `adam/control.py` every rule about what may be sent, by whom, when
 - `adam/checker.py` G-code file check; raise `VERSION` when its rules change
-- `adam/library.py` stored files and log; `adam/app.py` web server
+- `adam/preview.py` gallery pictures; `docs/CAD.md` how the owner exports the 3D model
+- `adam/library.py` stored files, print history and log; `adam/app.py` web server
 - `adam/web/` plain HTML/CSS/JS. No build step, no Node, no CDN: it must work offline
 - `config/machine.toml` defaults for every machine; `config/local.toml` (untracked) or `ADAM_CONFIG` for one machine's values
 - `install.sh` installs and updates a Pi; `deploy/` systemd unit and the `adam-interface` command; `docs/SETUP.md` the guide for people
