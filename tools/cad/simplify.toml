@@ -167,27 +167,79 @@ group = 'clamp_width'
 match = 'frame_bar_420'
 name = 'clamp_width_bar'
 
-# Gantries. {g} is the group name.
+# Gantries. {g} is the group name. "boxes" are fixed coordinates at the [home]
+# pose: if one of these parts changes in the CAD, change its numbers here too.
+# V carriages: the left one is drawn 1.1 mm short on its inner side. The U plate
+# passes it with 1.25 mm to spare, but a box over the whole part would touch.
+[[part]]
+group = 'bottom_v'
+match = 'YV_actuator_carriage'
+name = 'bottom_v_carriage'
+shape = 'boxes'
+boxes = { L = [-164.5, 524.3, -295.5, -80, 659.3, -282.5], R = [397.5, 524.3, -295.5, 483.1, 659.3, -282.5] }
 [[part]]
 match = 'YV_actuator_carriage'
 name = '{g}_carriage_{lr}'
+# Brackets: a 14 mm plate with a rib at its outer end. The X and U carriages
+# slide past the plate with 1.5 mm to spare, so one box would fill their path.
 [[part]]
-match = 'XU_beam_bracket'
-name = '{g}_bracket_{lr}'
+group = 'top_y'
+match = 'XU_beam_bracket_b'
+name = 'top_y_bracket_L'
+shape = 'boxes'
+boxes = { plate = [-161.7, 551.5, 379.5, -78.7, 666, 393.5], rib = [-161.7, 584, 350.5, -134.6, 666, 379.5] }
+[[part]]
+group = 'top_y'
+match = 'XU_beam_bracket_a'
+name = 'top_y_bracket_R'
+shape = 'boxes'
+boxes = { plate = [400, 551.5, 379.5, 483, 666, 393.5], rib = [455.9, 584, 350.5, 483, 666, 379.5] }
+[[part]]
+group = 'bottom_v'
+match = 'XU_beam_bracket_a'
+name = 'bottom_v_bracket_L'
+shape = 'boxes'
+boxes = { plate = [-163, 544.8, -282.5, -80, 659.3, -268.5], rib = [-163, 577.3, -268.5, -135.9, 659.3, -239.5] }
+[[part]]
+group = 'bottom_v'
+match = 'XU_beam_bracket_b'
+name = 'bottom_v_bracket_R'
+shape = 'boxes'
+boxes = { plate = [398.7, 544.8, -282.5, 481.7, 659.3, -268.5], rib = [454.6, 577.3, -268.5, 481.7, 659.3, -239.5] }
 [[part]]
 match = 'XU_beam_back_plate'
 name = '{g}_back_plate_{lr}'
+# The end pieces of each linear motor stand 2 mm proud of its body, so each
+# keeps its own box. The carriage slides on the body and stops short of them.
 [[part]]
-match = 'XU_actuator_(body|end_cap)|XU_end_block_part_a'
+match = 'XU_actuator_body'
 name = '{g}_linear_motor'
+[[part]]
+match = 'XU_actuator_end_cap|XU_end_block_part_a'
+name = '{g}_linear_motor_end_{lr}'
 [[part]]
 match = 'XU_motor|XU_end_block_part_b'
 name = '{g}_motor'
 [[part]]
-match = 'ZW_actuator_(body|end_cap)'
+match = 'ZW_actuator_body'
 name = '{g}_linear_motor'
 [[part]]
-match = 'ZW_motor|ZW_end_block_part'
+match = 'ZW_actuator_end_cap'
+name = '{g}_linear_motor_end'
+[[part]]
+group = 'bottom_u'
+match = 'ZW_end_block_part_b'
+name = 'bottom_u_motor_block'
+shape = 'boxes'                    # stepped: lower where the carriage passes
+boxes = { front = [-76.7, 517.6, -418, 42.4, 530.3, -405], rear = [-76.7, 530.3, -418, 42.4, 576.4, -397.5] }
+[[part]]
+match = 'ZW_end_block_part_b'
+name = '{g}_motor_block'
+[[part]]
+match = 'ZW_end_block_part'
+name = '{g}_motor_bracket'
+[[part]]
+match = 'ZW_motor'
 name = '{g}_motor'
 [[part]]
 match = 'XU_actuator_carriage|ZW_actuator_carriage'
