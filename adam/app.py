@@ -292,6 +292,11 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
         # The page adds the check version to the address, so this never goes stale.
         return FileResponse(path, headers={"Cache-Control": "max-age=31536000, immutable"})
 
+    @app.get("/api/files/{file_id}/content")
+    async def content(file_id: str):
+        find(file_id)
+        return FileResponse(library().path(file_id), media_type="text/plain; charset=utf-8")
+
     @app.delete("/api/files/{file_id}")
     async def delete(file_id: str, me=Operator):
         file = find(file_id)

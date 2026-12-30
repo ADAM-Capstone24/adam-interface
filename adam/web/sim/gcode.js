@@ -4,11 +4,51 @@
 
 export const LETTERS = ["X", "Y", "Z", "U", "V", "W"];
 const WORD = /([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))|(\S)/g;
+// Problems that mean the line did nothing at all
+const SKIPPED = new Set(["syntax", "arc", "arc-end"]);
 const QUIET_M = new Set([0, 1, 2, 3, 4, 5, 17, 18, 73, 82, 83, 84, 117, 118, 400]);
 
-/** options: limits {X: [start, end]}, park [6 values: start and homing], maxFeed.
+/** Copies in every file called with M98, as the Duet would run it: positioning
+ *  mode, units and feed rate go back to what they were when the file ends.
+ *  `read(name)` gives a file's text, or null when there is none.
+ *  Returns the lines, the number each had in the original, and any problems. */
+export async function expand(text, read, state = { relative: false, inches: false, feed: null }, trail = []) {
+  const out = { text: [], lines: [], problems: [] };
+  const all = text.split(/\r?\n/);
+  for (let i = 0; i < all.length; i++) {
+    const call = /^\s*(?:N\d+\s*)?M98(?!\d)\s*(.*)$/i.exec(all[i]);
+    if (!call) {
+      const code = all[i].replace(/;.*/, "").replace(/\([^)]*\)/g, "").trim().toUpperCase();
+      if (/^G9[01](?!\d)/.test(code)) state.relative = code[2] === "1";
+      if (/^G2[01](?!\d)/.test(code)) state.inches = code[2] === "0";
+      const feed = /^G0*[0-3](?!\d).*F\s*([\d.]+)/.exec(code);
+      if (feed) state.feed = feed[1];
+      out.text.push(all[i]);
+      out.lines.push(i + 1);
+      continue;
+    }
+    const name = /P\s*"([^"]+)"/i.exec(call[1])?.[1] ?? /P\s*([^\s;"]+)/i.exec(call[1])?.[1];
+    const fail = (message) => out.problems.push({ line: i + 1, message });
+    if (!name) { fail('M98 needs a file name, for example M98 P"part.gcode"'); continue; }
+    const key = name.toLowerCase();
+    if (trail.includes(key)) { fail(`${name} calls itself, so it was skipped`); continue; }
+    if (trail.length >= 5) { fail(`${name} was skipped: files call each other too deeply`); continue; }
+    const content = await read(name);
+    if (content === null) { fail(`There is no file called ${name} in Files`); continue; }
+    const before = { ...state };
+    const inside = await expand(content, read, state, [...trail, key]);
+    Object.assign(state, before);
+    const lines = [`; Start of ${name}`, ...inside.text, `; End of ${name}`,
+      before.inches ? "G20" : "G21", before.relative ? "G91" : "G90", ...(before.feed ? [`G1 F${before.feed}`] : [])];
+    for (const line of lines) { out.text.push(line); out.lines.push(i + 1); }
+    for (const p of inside.problems) fail(`${name}, line ${p.line}: ${p.message}`);
+  }
+  return out;
+}
+
+/** options: numbers (the line number to report for each line), limits {X: [start, end]}, park [6 values: start and homing], maxFeed.
  *  Returns points (6 values each), times (s), lines (1-based) and issues. */
-export function simulate(text, { limits, park, maxFeed }) {
+export function simulate(text, { limits, park, maxFeed, numbers }) {
   const points = [...park];
   const times = [0];
   const lines = [0];
@@ -22,8 +62,8 @@ export function simulate(text, { limits, park, maxFeed }) {
 
   const note = (key, line, message) => {
     const known = issues.get(key);
-    if (known) known.count++;
-    else if (issues.size < 50) issues.set(key, { line, message, count: 1 });
+    if (known) { known.count++; known.last = line; known.message = message; }
+    else if (issues.size < 50) issues.set(key, { line, last: line, message, count: 1, skipped: SKIPPED.has(key) });
   };
   const go = (target, line) => {
     const next = target.map((v, i) => {
@@ -45,7 +85,7 @@ export function simulate(text, { limits, park, maxFeed }) {
   };
 
   text.split(/\r?\n/).forEach((raw, index) => {
-    const line = index + 1;
+    const line = numbers?.[index] ?? index + 1;
     const code = raw.replace(/"[^"]*"/g, "").replace(/;.*/, "").replace(/\([^)]*\)/g, " ")
       .replace(/^\s*N\d+\s*/i, "").replace(/\*\d+\s*$/, "").trim().toUpperCase();
     if (!code || code === "%") return;

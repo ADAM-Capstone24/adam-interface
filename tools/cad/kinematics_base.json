@@ -1738,24 +1738,8 @@
   "add_more": "add an entry with a new file, tip radius and length"
  },
  "collision": {
-  "note": "adjacent parts that slide on each other always touch as boxes; ignore these pairs",
+  "note": "Neighbouring axes are to be tested against each other. Their boxes stay clear over the whole travel, apart from carriages resting on their rails (contact under 0.5 mm). Only a tool and the holder it sits in always overlap; ignore those pairs.",
   "ignore_group_pairs": [
-   [
-    "top_x",
-    "top_y"
-   ],
-   [
-    "top_z",
-    "top_x"
-   ],
-   [
-    "bottom_u",
-    "bottom_v"
-   ],
-   [
-    "bottom_w",
-    "bottom_u"
-   ],
    [
     "tool on tool_mount_top",
     "top_z"

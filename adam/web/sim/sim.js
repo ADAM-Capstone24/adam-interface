@@ -1,7 +1,7 @@
 /** The Simulation page: the machine model, a G-code sandbox, a live view and
  *  the calibration. It only draws. Nothing here can move the machine. */
 import * as THREE from "../vendor/three.js";
-import { LETTERS, simulate, indexAt, poseAt } from "./gcode.js";
+import { LETTERS, expand, simulate, indexAt, poseAt } from "./gcode.js";
 import { hit, pairs, sweep } from "./collide.js";
 
 const MODEL = new URL("./model/", import.meta.url);
@@ -19,6 +19,7 @@ G1 Z5 W-20 F600
 G28
 `;
 const DRAFT = "adam-sandbox";
+const BIGGEST = 5e6;
 const HIT = new THREE.MeshStandardMaterial({ color: 0xe0281a, emissive: 0x7a0d05 });
 
 const readable = (name) => name.replace(/^frame_cal_/, "calibration station ").replace(/^toggle_(\d+)_.*/, "clamp $1")
@@ -147,6 +148,7 @@ export async function createSimulation(root, app) {
   let mode = "gcode";
   let liveState = null;
   let livePose = null;
+  let unknown = [];   // axes whose real position is not known, in the live view
   let boxes = [];
   let allPairs = [];
   let checking = 0;
@@ -240,7 +242,8 @@ export async function createSimulation(root, app) {
         ? rings.map(([v, r]) => [z + v - t.out, r])
         : rings.map(([v, r]) => [z - v + t.out, r]).reverse() };
     });
-    allPairs = pairs(boxes, outlines);
+    const ends = axes.map(travel);
+    allPairs = pairs(boxes, outlines, [0, 0.5, 1].map((k) => toOffset(ends.map(([low, high]) => low + (high - low) * k))));
   }
 
   /** The part of the sheet over the clamp plates. The middle is meant to be
@@ -278,10 +281,36 @@ export async function createSimulation(root, app) {
   }
 
   // --- G-code ------------------------------------------------------------------
-  function start() {
-    const text = ui.code.value;
+  const contents = new Map();
+  /** A file from the Files page, by name as M98 gives it: folders, capitals and
+   *  the extension do not matter. The newest wins when names repeat. */
+  async function read(name) {
+    const plain = (n) => n.toLowerCase().replace(/^.*\//, "");
+    const bare = (n) => plain(n).replace(/\.(gcode|g|nc|gc)$/, "");
+    const file = app.files().find((f) => plain(f.name) === plain(name)) ?? app.files().find((f) => bare(f.name) === bare(name));
+    if (!file) return null;
+    if (file.size > BIGGEST) throw new Error(`${file.name} is too large for the simulation (5 MB at most)`);
+    if (!contents.has(file.id)) {
+      const response = await fetch(`/api/files/${file.id}/content`);
+      if (!response.ok) throw new Error(`${file.name} could not be read from the Pi`);
+      contents.set(file.id, await response.text());
+    }
+    return contents.get(file.id);
+  }
+
+  async function prepare(text) {
+    const whole = await expand(text, read);
     const limits = Object.fromEntries(axes.map((a) => [a.letter, travel(a)]));
-    run = simulate(text, { limits, park: park(), maxFeed: app.maxFeed() });
+    const next = simulate(whole.text.join("\n"), { limits, park: park(), maxFeed: app.maxFeed(), numbers: whole.lines });
+    next.issues.push(...whole.problems.map((p) => ({ ...p, last: p.line, count: 1, skipped: true })));
+    next.issues.sort((a, b) => a.line - b.line);
+    next.text = text;
+    return next;
+  }
+
+  /** Show a prepared run. The time stays where it is. */
+  function use(next) {
+    run = next;
     const offset = kin.machine_frame.origin_in_cad_mm;
     paths.forEach((line, side) => {
       const count = run.times.length;
@@ -295,9 +324,80 @@ export async function createSimulation(root, app) {
       line.geometry.dispose();
       line.geometry = new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(xyz, 3));
     });
+    check();
+  }
+
+  async function start() {
+    let next;
+    try { next = await prepare(ui.code.value); } catch (e) { return toast(e.message); }
+    use(next);
     seek(0);
     play(run.seconds > 0);
-    check();
+  }
+
+  // --- command line ------------------------------------------------------------
+  let waiting = Promise.resolve();
+  let recall = 0;   // how many lines back the arrow keys are
+  const written = () => ui.code.value.split("\n").filter((l) => l.trim());
+  function setProgram(text) {
+    ui.code.value = text;
+    ui.code.oninput();
+    ui.code.scrollTop = ui.code.scrollHeight;
+  }
+  function reply(text, bad = false) {
+    ui.reply.textContent = text;
+    ui.reply.className = bad ? "error" : "muted";
+  }
+
+  /** Run one line after everything in the program, then keep it there. */
+  async function command(line) {
+    const before = ui.code.value.replace(/\s+$/, "");
+    const text = before ? `${before}\n${line}` : line;
+    const number = text.split("\n").length;
+    let next;
+    try { next = await prepare(text); } catch (e) { reply(e.message, true); return false; }
+    const said = next.issues.filter((i) => i.last === number);
+    const wrong = said.find((i) => i.skipped);
+    if (wrong && !/^\s*M98/i.test(line)) { reply(wrong.message, true); return false; }
+    if (wrong && !next.lines.includes(number)) { reply(wrong.message, true); return false; }
+    // Lines sent while the model still moves wait their turn, as on the Duet.
+    const first = next.lines.indexOf(number);
+    const begin = first < 0 ? next.seconds : next.times[first - 1];
+    const queued = playing && run && before === run.text.replace(/\s+$/, "") && time < begin;
+    use(next);
+    setProgram(`${text}\n`);
+    if (!queued) seek(begin);
+    play(run.seconds > time);
+    reply(said.length ? said.map((i) => i.message).join(". ") : `Line ${number}: ${line}`, said.length > 0);
+    return true;
+  }
+
+  function submit() {
+    const line = ui.command.value.trim();
+    if (!line) return;
+    ui.command.value = "";
+    recall = 0;
+    waiting = waiting.then(() => command(line)).then((ok) => { if (!ok && !ui.command.value) ui.command.value = line; });
+  }
+
+  /** Take back the last line and stand where the program then ends. */
+  async function undo() {
+    const lines = ui.code.value.replace(/\s+$/, "").split("\n");
+    const last = lines.pop();
+    if (!last) return;
+    setProgram(lines.length ? `${lines.join("\n")}\n` : "");
+    try { use(await prepare(ui.code.value)); } catch (e) { return toast(e.message); }
+    play(false);
+    seek(run.seconds);
+    reply(`Removed: ${last}`);
+  }
+
+  async function replace(text, fileName) {
+    if (written().length && !await app.ask("Replace the current program?",
+      ["The lines in the program now are removed. Save them to Files first if you want to keep them."], "Replace")) return;
+    setProgram(text);
+    if (fileName) name.value = fileName;
+    await start();
   }
 
   function seek(t) {
@@ -338,7 +438,13 @@ export async function createSimulation(root, app) {
       if (!merged.has(text)) merged.set(text, c);
     }
     const hits = [...merged];
-    const jump = (line, t) => h("button", { className: "link", onclick: () => { play(false); seek(t); } }, `Line ${line}`);
+    const jump = (line, t) => h("button", { className: "link", onclick: () => {
+      play(false); seek(t);
+      const lines = ui.code.value.split("\n");
+      const from = lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0);
+      ui.code.focus({ preventScroll: true });
+      ui.code.setSelectionRange(from, from + (lines[line - 1]?.length ?? 0));
+    } }, line ? `Line ${line}` : "At the start");
     const timeOf = (line) => run.times[Math.max(0, run.lines.indexOf(line))];
     ui.result.replaceChildren(
       !run.moves && !run.seconds ? h("div", { className: "badge" }, "No moves to show") : h("div", { className: `badge ${hits.length ? "blocked" : "pass"}` },
@@ -358,9 +464,12 @@ export async function createSimulation(root, app) {
     if (!known) livePose = null;
     else livePose = axes.map((a, i) => known[liveState.axes.findIndex((x) => x.letter === a.letter)] ?? pose[i]);
     const missing = known ? liveState.axes.filter((a, i) => known[i] === null).map((a) => a.letter) : [];
-    ui.live.textContent = !known ? "The machine is not connected, so its position is unknown."
-      : missing.length ? `Not homed, so not shown correctly: ${missing.join(", ")}`
-        : `Following ${liveState.demo ? "the simulated Duet" : "the machine"}, about half a second behind.`;
+    unknown = on ? LETTERS.filter((l) => !known || missing.includes(l)) : [];
+    const what = liveState?.demo ? "the simulated Duet" : "the machine";
+    ui.live.textContent = !known ? "The model cannot follow the machine: the Duet is not connected."
+      : missing.length ? `The model cannot follow ${what} yet, because ${missing.length === 6 ? "no axis has" : `${missing.join(", ")} ${missing.length > 1 ? "have" : "has"} not`} been homed. Go to Control, take control and press Home all.`
+        : `The model is following ${what}, about half a second behind. Jog it or run a file to see it move.`;
+    dirty = true;
   }
 
   // --- page ----------------------------------------------------------------------
@@ -369,12 +478,6 @@ export async function createSimulation(root, app) {
     const input = h("input", { type: "checkbox", checked });
     input.onchange = () => { change(input.checked); arrange(); };
     return h("label", { className: "check" }, input, " ", label);
-  };
-  const range = (label, min, max, value, unit, change) => {
-    const shown = h("span", { className: "muted" }, `${value} ${unit}`);
-    const input = h("input", { type: "range", min, max, step: 1, value });
-    input.oninput = () => { shown.textContent = `${input.value} ${unit}`; change(Number(input.value)); arrange(); };
-    return h("label", { className: "slide" }, h("span", {}, label), shown, input);
   };
   const bounded = (label, value, min, max, step, change) => {
     const input = number(value, { min, max, step });
@@ -392,11 +495,16 @@ export async function createSimulation(root, app) {
     slider: h("input", { type: "range", min: 0, max: 1, step: "any", value: 0, "aria-label": "Position in the program",
       oninput: () => { play(false); seek(ui.slider.valueAsNumber * (run?.seconds ?? 0)); } }),
     clock: h("span", { className: "muted" }), line: h("span", { className: "muted" }), speeds: h("div", { className: "segments" }),
-    code: h("textarea", { spellcheck: false, rows: 13, "aria-label": "G-code to try", value: localStorage.getItem(DRAFT) ?? EXAMPLE,
+    code: h("textarea", { spellcheck: false, rows: 12, "aria-label": "Program", value: localStorage.getItem(DRAFT) ?? "",
+      placeholder: "Every line you run below the model is kept here. You can edit or delete lines, then run the program again.",
       oninput: () => { try { localStorage.setItem(DRAFT, ui.code.value); } catch { /* storage full: the draft is not kept */ } } }),
+    command: h("input", { type: "text", id: "command", autocomplete: "off", spellcheck: false, autocapitalize: "off", "aria-label": "G-code command",
+      placeholder: 'G-code, then Enter. For example G1 X100 Y100 F3000, or M98 P"part.gcode" to run a saved file' }),
+    reply: h("p", { className: "muted", role: "status" }, "Lines run one after another, from where the program ends."),
+    clamps: h("button", {}), door: h("button", {}), doorState: h("span", { className: "muted" }), pick: h("select", { "aria-label": "File from Files" }),
     result: h("div", {}), live: h("p", { className: "muted", role: "status" }), modes: h("div", { className: "segments" }),
-    readout: h("div", { className: "readout" }), clampNote: h("p", { className: "note" }),
-    barNote: h("p", { className: "error", hidden: true }, "The sheet is deeper than the space the sliding bar leaves."), calibration: h("form", {}),
+    readout: h("div", { className: "readout" }), bar: h("input", { type: "range", "aria-label": "Rear clamp bar position" }), barState: h("span", { className: "muted" }),
+    barNote: h("p", { className: "error", hidden: true }, "The sheet is deeper than this space. Move the bar back or use a shallower sheet."), calibration: h("form", {}),
   };
   const values = axes.map(() => h("span"));
   ui.readout.append(...axes.map((a, i) => h("div", { className: i < 3 ? "top" : "bottom" }, h("b", {}, a.letter), values[i])));
@@ -405,28 +513,65 @@ export async function createSimulation(root, app) {
     const chosen = file.files[0];
     file.value = "";
     if (!chosen) return;
-    if (chosen.size > 5e6) return toast("The simulation takes files up to 5 MB");
-    ui.code.value = await chosen.text();
-    ui.code.oninput();
-    name.value = chosen.name;
-    start();
+    if (chosen.size > BIGGEST) return toast("The simulation takes files up to 5 MB");
+    replace(await chosen.text(), chosen.name);
   } });
   const name = h("input", { type: "text", value: "sandbox.gcode", maxLength: 80, "aria-label": "File name" });
-  const sandbox = h("div", {}, ui.code,
-    h("div", { className: "row" }, h("button", { className: "primary", onclick: start }, "Run in 3D"),
-      h("button", { onclick: () => file.click() }, "Open file"), file),
+  const picked = () => app.files().find((f) => f.id === ui.pick.value);
+  const openPicked = h("button", { onclick: async () => {
+    const f = picked();
+    if (!f) return;
+    try { await replace(await read(f.name), f.name); } catch (e) { toast(e.message); }
+  } }, "Open");
+  const callPicked = h("button", { title: "Runs the file after the current program, with M98", onclick: () => {
+    if (picked()) { ui.command.value = `M98 P"${picked().name}"`; submit(); }
+  } }, "Run");
+  function listFiles() {
+    const files = app.files();
+    const before = ui.pick.value;
+    ui.pick.replaceChildren(...(files.length ? files.map((f) => h("option", { value: f.id }, f.name)) : [h("option", { value: "" }, "No files uploaded yet")]));
+    if (files.some((f) => f.id === before)) ui.pick.value = before;
+    ui.pick.disabled = openPicked.disabled = callPicked.disabled = !files.length;
+  }
+  const sandbox = h("div", {}, h("h2", {}, "Program"), ui.code,
+    h("div", { className: "row" }, h("button", { className: "primary", onclick: start }, "Run from start"),
+      h("button", { onclick: async () => {
+        if (written().length && !await app.ask("Clear the program?", ["All its lines are removed and the model goes back to the start."], "Clear")) return;
+        setProgram("");
+        await start();
+        reply("Program cleared");
+      } }, "Clear"),
+      h("button", { onclick: () => replace(EXAMPLE) }, "Example")),
     ui.result,
-    h("div", { className: "row save" }, name, h("button", { onclick: () => {
+    h("h3", {}, "Saved files"),
+    h("div", { className: "row save" }, ui.pick, openPicked, callPicked),
+    h("div", { className: "row" }, h("button", { onclick: () => file.click() }, "Open from this computer"), file),
+    h("h3", {}, "Keep this program"),
+    h("div", { className: "row save" }, name, h("button", { onclick: async () => {
       const clean = name.value.trim() || "sandbox";
-      app.save(/\.(gcode|g|nc|gc)$/i.test(clean) ? clean : `${clean}.gcode`, ui.code.value);
+      if (!written().length) return toast("The program is empty");
+      let whole;
+      try { whole = await expand(ui.code.value, read); } catch (e) { return toast(e.message); }
+      if (whole.problems.length) return toast(`Line ${whole.problems[0].line}: ${whole.problems[0].message}`);
+      app.save(/\.(gcode|g|nc|gc)$/i.test(clean) ? clean : `${clean}.gcode`, whole.text.join("\n"));
     } }, "Save to Files")),
-    h("p", { className: "note" }, "This only moves the model. To run it on the machine, save it to Files, where it goes through the normal check."));
+    h("p", { className: "note" }, "This only moves the model. To run a program on the machine, save it to Files, where it goes through the normal check. Files called with M98 are copied into the saved program."));
   const live = h("div", { hidden: true }, ui.live);
   const transport = h("div", { className: "transport" }, ui.play, ui.slider, ui.clock, ui.line, ui.speeds);
+  const console_ = h("form", { className: "command", onsubmit: (e) => { e.preventDefault(); submit(); } },
+    h("div", { className: "line" }, ui.command, h("button", { className: "primary" }, "Send"),
+      h("button", { type: "button", onclick: undo, title: "Removes the last line of the program" }, "Undo")), ui.reply);
+  ui.command.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    const lines = written();
+    recall = Math.min(lines.length, Math.max(0, recall + (e.key === "ArrowUp" ? 1 : -1)));
+    ui.command.value = recall ? lines[lines.length - recall] : "";
+  });
 
   function setMode(next) {
     mode = next;
-    sandbox.hidden = transport.hidden = mode !== "gcode";
+    sandbox.hidden = transport.hidden = console_.hidden = mode !== "gcode";
     live.hidden = mode !== "live";
     paths.forEach((p) => (p.visible = mode === "gcode"));
     play(false);
@@ -434,25 +579,39 @@ export async function createSimulation(root, app) {
     followLive();
     dirty = true;
   }
-  const modeNames = { "G-code": "gcode", "Live machine": "live" };
-  app.segments(ui.modes, Object.keys(modeNames), "G-code", (v) => setMode(modeNames[v]));
+  const modeNames = { "Try G-code": "gcode", "Follow the machine": "live" };
+  app.segments(ui.modes, Object.keys(modeNames), "Try G-code", (v) => setMode(modeNames[v]));
   app.segments(ui.speeds, ["1×", "5×", "20×"], "1×", (v) => (speed = parseInt(v, 10)));
 
   function clampCount() {
     const open = clamps.filter((c) => c.open).length;
-    ui.clampNote.textContent = `${clamps.length - open} of ${clamps.length} clamps closed. Click a clamp in the model to open or close it.`;
+    ui.clamps.textContent = !open ? "Clamps: closed" : open === clamps.length ? "Clamps: open" : `Clamps: ${open} of ${clamps.length} open`;
+    ui.clamps.setAttribute("aria-pressed", String(open > 0));
+    ui.clamps.title = open ? "Close all clamps" : "Open all clamps";
+    ui.doorState.textContent = setup.door ? "Open" : "Closed";
+    ui.door.textContent = setup.door ? "Close" : "Open";
+    ui.barState.textContent = `Fits a sheet up to ${setup.bar} mm deep`;
+    ui.bar.value = setup.bar;
     ui.barNote.hidden = !setup.sheet || setup.size[1] <= setup.bar;
   }
   const allClamps = (open) => { clamps.forEach((c) => (c.open = open)); arrange(); };
+  ui.clamps.onclick = () => allClamps(!clamps.some((c) => c.open));
+  ui.door.onclick = () => { setup.door = setup.door ? 0 : door.limits[1]; arrange(); };
+  const [barLow, barHigh] = [Math.ceil(bar.limits[0]), Math.floor(bar.limits[1])];
+  const moveBar = (v) => { setup.bar = Math.min(barHigh, Math.max(barLow, Math.round(v))); arrange(); };
+  setup.bar = Math.round(setup.bar);
+  Object.assign(ui.bar, { min: barLow, max: barHigh, step: 1, oninput: () => moveBar(ui.bar.valueAsNumber) });
   const limitsOf = kin.sheet;
-  const settings = h("details", { open: true }, h("summary", {}, "Sheet, clamps and tools"),
-    h("div", { className: "row" }, h("button", { onclick: () => allClamps(false) }, "Close clamps"), h("button", { onclick: () => allClamps(true) }, "Open clamps")),
-    ui.clampNote,
+  const settings = h("details", { open: true }, h("summary", {}, "Sheet, clamp bar and tools"),
+    h("p", { className: "note" }, "Click a clamp in the model to open or close only that one."),
     tick("Sheet mounted", setup.sheet, (v) => (setup.sheet = v)),
     bounded("Sheet thickness (mm)", setup.thickness, limitsOf.thickness_mm.min, limitsOf.thickness_mm.max, 0.1, (v) => (setup.thickness = v)),
     bounded("Sheet width (mm)", setup.size[0], 50, limitsOf.largest_mm[0], 1, (v) => (setup.size[0] = v)),
     bounded("Sheet depth (mm)", setup.size[1], 50, bar.limits[1], 1, (v) => (setup.size[1] = v)),
-    range("Sliding bar", Math.ceil(bar.limits[0]), Math.floor(bar.limits[1]), Math.round(bar.home), "mm", (v) => (setup.bar = v)), ui.barNote,
+    h("div", { className: "bar" },
+      h("div", {}, h("strong", {}, "Rear clamp bar"), ui.barState),
+      h("div", { className: "line" }, h("span", { className: "muted" }, "Front"), ui.bar, h("span", { className: "muted" }, "Back")),
+      h("button", { onclick: () => moveBar(setup.size[1]) }, "Fit to sheet"), ui.barNote),
     ...tools.flatMap((t) => {
       const select = h("select", {}, t.variants.map((v, i) => h("option", { value: i }, `${v.tip_radius_mm} mm`)));
       select.onchange = () => { t.chosen = Number(select.value); arrange(); };
@@ -461,8 +620,8 @@ export async function createSimulation(root, app) {
       return [h("label", { className: "slide" }, h("span", {}, `${label} tip radius`), select),
         bounded(`${label} further out (mm)`, 0, low, high, 0.1, (v) => { t.out = v; })];
     }),
-    range("Electrical box door", Math.round(door.limits[0]), Math.round(door.limits[1]), door.home, "°", (v) => (setup.door = v)),
-    tick("See through the frame", false, (v) => (setup.solid = !v)));
+    tick("See through the frame", false, (v) => (setup.solid = !v)),
+    h("div", { className: "row small" }, h("span", {}, "Electrical box door"), ui.doorState, ui.door));
 
   function buildCalibration() {
     const field = (value, normal, label) => number(value, { placeholder: normal, "aria-label": label });
@@ -493,16 +652,16 @@ export async function createSimulation(root, app) {
       buildCalibration();
       if (!run) pose = park();
       arrange();
-      if (run) { start(); play(false); }
+      if (run) { await start(); play(false); }
       toast("Calibration saved on this Pi");
     };
   }
   buildCalibration();
 
   ui.view.append(renderer.domElement, ui.touching,
-    h("div", { className: "views" }, Object.keys(VIEWS).map((v) => h("button", { onclick: () => look(v) }, v))));
+    h("div", { className: "views" }, h("div", {}, Object.keys(VIEWS).map((v) => h("button", { onclick: () => look(v) }, v))), h("div", {}, ui.clamps)));
   root.replaceChildren(h("div", { className: "simulation" },
-    h("div", { className: "stage" }, ui.view, transport, ui.readout),
+    h("div", { className: "stage" }, ui.view, console_, transport, ui.readout),
     h("div", { className: "panel" },
       h("div", { className: "card" }, ui.modes, sandbox, live),
       h("div", { className: "card" }, settings),
@@ -549,16 +708,18 @@ export async function createSimulation(root, app) {
     if (!dirty) return;   // nothing moved: no drawing, so an open tab stays cool
     dirty = false;
     mark();
-    values.forEach((v, i) => (v.textContent = (Math.round(pose[i] * 100) / 100 || 0).toFixed(2)));
+    values.forEach((v, i) => (v.textContent = unknown.includes(LETTERS[i]) ? "–" : (Math.round(pose[i] * 100) / 100 || 0).toFixed(2)));
     renderer.render(scene, camera);
   }
 
   look("Angle");
+  listFiles();
   arrange();
   seek(0);
 
   return {
     live(state) { liveState = state; followLive(); },
+    files: listFiles,
     show(on) {
       if (on && !visible) { visible = true; dirty = true; requestAnimationFrame((t) => { last = t; frame(t); }); }
       if (!on) { visible = false; play(false); }

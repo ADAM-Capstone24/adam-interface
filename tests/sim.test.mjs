@@ -5,7 +5,7 @@ import test from "node:test";
 // The page's files are modules without a package.json, so load them as text.
 const load = async (name) => import("data:text/javascript;base64,"
   + (await readFile(new URL(`../adam/web/sim/${name}`, import.meta.url))).toString("base64"));
-const { simulate, poseAt } = await load("gcode.js");
+const { expand, simulate, poseAt } = await load("gcode.js");
 const { hit, pairs, sweep, widest } = await load("collide.js");
 
 const limits = Object.fromEntries([..."XYZUVW"].map((a) => [a, [-100, 300]]));
@@ -62,4 +62,35 @@ test("a run is walked in small steps, so thin parts are not jumped over", () => 
   const [only] = found.values();
   assert.equal(only.line, 3);
   assert.equal(only.count, 2);
+});
+
+test("within a gantry, sliding contact is ignored but a crash is not", () => {
+  const rail = { name: "rail", group: "top_y", box: [0, 0, 0, 100, 10, 10] };
+  const stop = { name: "stop", group: "top_y", box: [90, 10, 0, 100, 20, 10] };
+  const carriage = { name: "carriage", group: "top_x", box: [0, 9, 0, 10, 20, 10] };
+  const at = (x) => [x, 0, 0, 0, 0, 0];
+  const list = pairs([rail, stop, carriage], [], [at(0), at(45), at(90)]);
+  assert.deepEqual(list.filter((p) => p.some((i) => i.name === "rail")), []);
+  assert.equal(list.filter((p) => hit(p, at(85))).length, 1);
+});
+
+const files = { "part.gcode": "G91\nG1 X10 F600\nG1 X10", "loop.g": 'M98 P"loop.g"', "outer.g": 'M98 P"part.gcode"\nG1 Y5' };
+const read = async (name) => files[name] ?? null;
+
+test("M98 runs a saved file and then restores the mode and feed rate", async () => {
+  const text = 'G90\nG1 X50 F1200\nM98 P"part.gcode"\nG1 X60';
+  const whole = await expand(text, read);
+  const r = simulate(whole.text.join("\n"), { limits, park: [0, 0, 50, 0, 0, -50], maxFeed: 3000, numbers: whole.lines });
+  assert.equal(end(r)[0], 60);
+  assert.ok(Math.abs(r.seconds - (2.5 + 2 + 0.5)) < 1e-9);
+  assert.deepEqual([...new Set(r.lines)], [0, 2, 3, 4]);
+  assert.deepEqual(r.issues, []);
+});
+
+test("M98 problems are reported on the line that called", async () => {
+  assert.match((await expand('G90\nM98 P"none.g"', read)).problems[0].message, /no file called none.g/);
+  assert.match((await expand('M98 P"loop.g"', read)).problems[0].message, /calls itself/);
+  assert.match((await expand("M98", read)).problems[0].message, /needs a file name/);
+  assert.deepEqual((await expand('M98 P"outer.g"', read)).problems, []);
+  assert.equal((await expand("; M98 P\"none.g\"\nM980", read)).problems.length, 0);
 });

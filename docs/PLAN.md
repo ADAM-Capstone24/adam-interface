@@ -87,6 +87,7 @@ Drawing happens on the user's device. The live view is for the web page, not the
 - Forum report: on a standalone 6XD with active-low external drivers, queued moves could re-enable drivers after M112. Reported fixed in 3.5, with a backport planned for 3.4.7. Confirm firmware version and test. ([thread](https://forum.duet3d.com/topic/33989/movement-after-m112-e-stop))
 
 ## To verify
+- The simulation assumes the Duet restores G90/G91, units and feed rate after an M98 file. Confirm on the real Duet.
 - Z and W limits in `config/machine.toml` changed from 0..80 to -80..60 and -105..40, to match the zero on the clamp plate. The Duet's `config.g` must use the same zero and directions.
 - How far a tool can slide in its holder. The model assumes 20 mm each way.
 - Load cells: no built-in HX711/ADS1220 support was found in RRF; analog amplifier or reading on the Pi are candidates.
@@ -110,4 +111,5 @@ Depth steps of 25 microns over 80 mm are 3,200 loops. At 0.6-1.2 m per loop and 
 5. RRF version, expansion board model, and `config.g` when it exists.
 6. Real travel limits and feed limits. Axis directions are settled (see `CONTEXT.md`); the CAD is `ADAM_SIM.sc` on the owner's computer.
 7. Calibration station: which parts are missing, which points the tools touch, and how its sensors are read.
-8. Where each axis homes. The simulation assumes X, Y, U, V at 0 and both tools fully retracted.
+8. A command line for the real machine, like the one in the simulation? It was left out on purpose so far (phase 2). It would need the same limits as jogging on every line.
+9. Where each axis homes. The simulation assumes X, Y, U, V at 0 and both tools fully retracted.
