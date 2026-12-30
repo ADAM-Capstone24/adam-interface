@@ -56,6 +56,8 @@ Requested on 2026-12-29 for the Simulation page:
 - Cut-open views, but tucked away in a dropdown. No part labels and no part names when pointing: it is a simulation
 - A sent G-code line stays in the box, to send again
 - A Home button in the 3D view that runs a homing script, as on the Duet, with the scripts in one known place
+- Collision checks as precise as possible while still showing in real time or with little delay
+- The simulator also online, for anyone with the link, to practise G-code and the Duet's commands. Nothing from there reaches the Pi
 
 Wanted, later:
 - Camera feed (probably USB, not selected), active only while someone watches

@@ -1,8 +1,10 @@
 """The model files, the calibration, and the page's own calculations."""
 import json
+import re
 import shutil
 import struct
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -117,3 +119,13 @@ def test_homing_over_the_web(rig):
     assert "no homey.g" in rig.client.get("/api/homing/duet/homey.g").json()["detail"]
     assert rig.machine.files == {k: v for k, v in before.items() if k != "0:/sys/homey.g"}   # only read
     assert not any("G28" in s for s in rig.machine.sent)
+
+
+def test_online_simulator_has_every_file_it_loads(tmp_path):
+    subprocess.run([sys.executable, SIM.parents[2] / "tools" / "build_site.py", tmp_path / "site"], check=True, capture_output=True)
+    site = tmp_path / "site"
+    for page in [*site.glob("*.js"), *site.glob("sim/*.js")]:
+        for target in re.findall(r'^import .* from "(.+)";$', page.read_text(encoding="utf-8"), re.M):
+            assert (page.parent / target).resolve().is_file(), f"{page.name} needs {target}"
+    assert {p.name for p in (site / "homing").iterdir()} == set(homing.NAMES)
+    assert not list(site.rglob("*.py")) and not list(site.rglob("*.toml"))

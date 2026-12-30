@@ -24,8 +24,9 @@ HMI touchscreen ---/                          |                                 
 | 9 | Machine dimensions, limits and axis map live in one config file | Usable by jogging, validation and simulation alike |
 | 10 | A fake Duet server is part of the repo | Development and tests without the machine |
 | 11 | Simplified CAD files live in the repository and are made by one script; what was measured on a machine lives on its Pi | A CAD update reaches every Pi through the normal update and cannot overwrite a machine's calibration |
-| 12 | The simulation draws a model with the real shapes and tests collisions on simple boxes | Detail costs little on the viewer's device (measured on one PC, not on a phone), while the collision test needs simple shapes. The owner agreed on 2026-12-29 to publish this model; asked for the real shapes the same day; the full CAD stays off GitHub |
+| 12 | The simulation draws and tests collisions on the real shapes; boxes stand in while it loads | Detail costs little on the viewer's device (measured on one PC, not on a phone); a 48 m path was checked in about 1 s, so boxes are not needed for speed. The owner agreed on 2026-12-29 to publish this model; asked for the real shapes the same day; the full CAD stays off GitHub |
 | 13 | Homing scripts for the simulation are kept on the Pi with the Duet's file names; the real ones stay on the Duet's SD card, which is only read | The owner wants homing to work as on the Duet (2026-12-29). The Duet does all motion control, so the Pi must not own the real scripts |
+| 14 | The simulator is also published on GitHub Pages as a static site, built from the same files | The owner wants others to practise with a link (2026-12-29). No server to run, nothing connects to a machine, and it stays the same as the Pi's page |
 
 ## Control and safety
 - The hardwired E-stop is the safety function. Software stop (M112) is a convenience and must be labelled as such.

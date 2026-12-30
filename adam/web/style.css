@@ -199,3 +199,5 @@ dialog .row { justify-content: flex-end; margin-top: 18px; }
   .pads { gap: 20px; }
   .gallery { grid-template-columns: 1fr 1fr; }
 }
+.commands td:first-child { white-space: nowrap; padding-right: 14px; vertical-align: top; font-weight: 600; }
+.commands td { font-size: 13px; }

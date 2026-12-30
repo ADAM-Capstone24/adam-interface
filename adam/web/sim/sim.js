@@ -4,22 +4,10 @@ import * as THREE from "../vendor/three.js";
 import { LETTERS, expand, simulate, indexAt, poseAt } from "./gcode.js";
 import { hit, pairs, sweep } from "./collide.js";
 import { boxTriangles, contact, createTracker, shifts, solidPairs, solidsOf, treeOf, walk } from "./precise.js";
+import { EXAMPLES, createGuide } from "./guide.js";
 import { EDGE, createCube, createSection, edgesOf } from "./cad.js";
 
 const MODEL = new URL("./model/", import.meta.url);
-const EXAMPLE = `; Both tools follow a square, 1 mm of sheet between them
-G21
-G90
-G1 X100 Y100 Z5 U100 V100 W-20 F3000
-G1 Z0 W-1 F600
-G1 Z-5 W-6
-G1 X200 U200 F1500
-G1 Y200 V200
-G1 X100 U100
-G1 Y100 V100
-G1 Z5 W-20 F600
-G28
-`;
 const DRAFT = "adam-sandbox";
 const LOOK = "adam-look";
 const BIGGEST = 5e6;
@@ -40,14 +28,15 @@ async function json(url) {
 
 export async function createSimulation(root, app) {
   const { h, toast } = app;
+  const here = app.online ? "in this browser" : "on this Pi";
   const kin = await json(new URL("kinematics.json", MODEL));
   const loader = new THREE.GLTFLoader();
   const load = async (file) => (await loader.loadAsync(new URL(file, MODEL).href)).scene;
   const [machine, ...toolScenes] = await Promise.all([load(kin.glb.file), ...kin.tools.files.map((t) => load(t.file))]);
   let calibration = { axes: {}, station: {} };
-  try { calibration = await json("/api/calibration"); } catch (e) { toast(`${e.message}. Using the CAD values.`); }
+  try { calibration = await app.get("calibration"); } catch (e) { toast(`${e.message}. Using the CAD values.`); }
   let scripts = [];   // the homing scripts kept on the Pi
-  try { scripts = await json("/api/homing"); } catch (e) { toast(`${e.message}. G28 goes straight to the start position.`); }
+  try { scripts = await app.get("homing"); } catch (e) { toast(`${e.message}. G28 goes straight to the start position.`); }
 
   // --- scene: millimetres with Z up, as in the CAD ---------------------------
   const scene = new THREE.Scene();
@@ -470,9 +459,7 @@ export async function createSimulation(root, app) {
     if (!file) return null;
     if (file.size > BIGGEST) throw new Error(`${file.name} is too large for the simulation (5 MB at most)`);
     if (!contents.has(file.id)) {
-      const response = await fetch(`/api/files/${file.id}/content`);
-      if (!response.ok) throw new Error(`${file.name} could not be read from the Pi`);
-      contents.set(file.id, await response.text());
+      contents.set(file.id, await app.content(file));
     }
     return contents.get(file.id);
   }
@@ -632,7 +619,7 @@ export async function createSimulation(root, app) {
         hits.slice(0, 30).map(([text, c]) => h("li", {}, jump(c.line, c.time), " ", text)),
         run.issues.map((i) => h("li", {}, jump(i.line, timeOf(i.line)), " ", i.message,
           i.count > 1 && h("span", { className: "muted" }, ` (${i.count} times)`)))),
-      h("p", { className: "note" }, `${real ? "Tested on the real shapes, to within about 1 mm," : "A first test on simple shapes, until the detailed model has loaded,"} for the clamps and sheet as set below. Forming the sheet, springback and cables are not included. This does not replace the file check.`));
+      h("p", { className: "note" }, `${real ? "Tested on the real shapes, to within about 1 mm," : "A first test on simple shapes, until the detailed model has loaded,"} for the clamps and sheet as set below. Forming the sheet, springback and cables are not included. ${app.online ? "" : "This does not replace the file check."}`));
   }
 
   // --- live --------------------------------------------------------------------
@@ -708,7 +695,7 @@ export async function createSimulation(root, app) {
   function listFiles() {
     const files = app.files();
     const before = ui.pick.value;
-    ui.pick.replaceChildren(...(files.length ? files.map((f) => h("option", { value: f.id }, f.name)) : [h("option", { value: "" }, "No files uploaded yet")]));
+    ui.pick.replaceChildren(...(files.length ? files.map((f) => h("option", { value: f.id }, f.name)) : [h("option", { value: "" }, app.online ? "Nothing saved yet" : "No files uploaded yet")]));
     if (files.some((f) => f.id === before)) ui.pick.value = before;
     ui.pick.disabled = openPicked.disabled = callPicked.disabled = !files.length;
   }
@@ -720,10 +707,13 @@ export async function createSimulation(root, app) {
         await start();
         reply("Program cleared");
       } }, "Clear"),
-      h("button", { onclick: () => replace(EXAMPLE) }, "Example")),
+      h("button", { onclick: () => replace(EXAMPLES[0].text) }, "Example")),
     ui.result,
     h("h3", {}, "Saved files"),
-    h("div", { className: "row save" }, ui.pick, openPicked, callPicked),
+    h("div", { className: "row save" }, ui.pick, openPicked, callPicked,
+      app.online && h("button", { onclick: async () => {
+        if (picked() && await app.ask(`Delete ${picked().name}?`, ["It is removed from this browser."], "Delete")) app.remove(picked());
+      } }, "Delete")),
     h("div", { className: "row" }, h("button", { onclick: () => file.click() }, "Open from this computer"), file),
     h("h3", {}, "Keep this program"),
     h("div", { className: "row save" }, name, h("button", { onclick: async () => {
@@ -733,8 +723,9 @@ export async function createSimulation(root, app) {
       try { whole = await expand(ui.code.value, read); } catch (e) { return toast(e.message); }
       if (whole.problems.length) return toast(`Line ${whole.problems[0].line}: ${whole.problems[0].message}`);
       app.save(/\.(gcode|g|nc|gc)$/i.test(clean) ? clean : `${clean}.gcode`, whole.text.join("\n"));
-    } }, "Save to Files")),
-    h("p", { className: "note" }, "This only moves the model. To run a program on the machine, save it to Files, where it goes through the normal check. Files called with M98 are copied into the saved program."));
+    } }, app.online ? "Save" : "Save to Files"),
+      app.online && h("button", { onclick: () => app.download(name.value.trim() || "program", ui.code.value) }, "Download")),
+    h("p", { className: "note" }, app.online ? "Saved programs stay in this browser. Download one to keep it or pass it on." : "This only moves the model. To run a program on the machine, save it to Files, where it goes through the normal check. Files called with M98 are copied into the saved program."));
   const live = h("div", { hidden: true }, ui.live);
   // --- homing scripts ----------------------------------------------------------
   const homing = h("details", { hidden: !scripts.length });
@@ -745,7 +736,7 @@ export async function createSimulation(root, app) {
     const text = h("textarea", { spellcheck: false, rows: 9, "aria-label": "Homing script text" });
     const state = h("p", { className: "muted", role: "status" });
     const edited = () => text.value !== current.text;
-    const show = () => { state.textContent = edited() ? "Not saved yet" : current.changed ? "Changed on this Pi" : "Default script"; };
+    const show = () => { state.textContent = edited() ? "Not saved yet" : current.changed ? `Changed ${here}` : "Default script"; };
     const open = (name) => { current = scripts.find((s) => s.name === name); pick.value = name; text.value = current.text; show(); };
     const send = async (value, said) => {
       if (!app.loggedIn()) return toast("Log in to change the homing scripts");
@@ -763,21 +754,21 @@ export async function createSimulation(root, app) {
     homing.replaceChildren(h("summary", {}, "Homing scripts"),
       h("p", { className: "note" }, "G28 and the Home button run homeall.g. G28 X runs homex.g, and so on, as on the Duet. G1 H1 moves an axis until its endstop, which the model takes to be the end of its travel."),
       pick, text, state,
-      h("div", { className: "row" }, h("button", { className: "primary", onclick: () => send(text.value, `${current.name} saved on this Pi`) }, "Save"),
-        h("button", { onclick: async () => {
+      h("div", { className: "row" }, h("button", { className: "primary", onclick: () => send(text.value, `${current.name} saved ${here}`) }, "Save"),
+        !app.online && h("button", { onclick: async () => {
           if (!app.loggedIn()) return toast("Log in to read the Duet's scripts");
           const { name } = current;
           let got;
-          try { got = await json(`/api/homing/duet/${name}`); } catch (e) { return toast(e.message); }
+          try { got = await app.get(`homing/duet/${name}`); } catch (e) { return toast(e.message); }
           if (name !== current.name) return;
           text.value = got.text;
           show();
           toast(`${name} read from the Duet. Save it to use it here.`);
         } }, "Read from the Duet"),
         h("button", { onclick: async () => {
-          if (await app.ask(`Go back to the default ${current.name}?`, ["The version saved on this Pi is removed."], "Use default")) send(null, `${current.name} is the default again`);
+          if (await app.ask(`Go back to the default ${current.name}?`, [`The version saved ${here} is removed.`], "Use default")) send(null, `${current.name} is the default again`);
         } }, "Use default")),
-      h("p", { className: "note" }, "These scripts move the model only. The real machine homes with the scripts on the Duet, from the Control page."));
+      h("p", { className: "note" }, app.online ? "On the real machine these files are on the Duet's SD card, in its sys folder." : "These scripts move the model only. The real machine homes with the scripts on the Duet, from the Control page."));
     open("homeall.g");
   }
   if (scripts.length) buildHoming();
@@ -804,8 +795,10 @@ export async function createSimulation(root, app) {
     followLive();
     dirty = true;
   }
+  const guide = createGuide(h, (text) => replace(text), (line) => { ui.command.value = line; ui.command.focus(); });
   const homeButton = h("button", { title: "Runs homeall.g in the model, and adds G28 to the program", onclick: () => submit("G28") }, "Home");
   const modeNames = { "Try G-code": "gcode", "Follow the machine": "live" };
+  ui.modes.hidden = Boolean(app.online);   // there is no machine to follow
   app.segments(ui.modes, Object.keys(modeNames), "Try G-code", (v) => setMode(modeNames[v]));
   app.segments(ui.speeds, ["1×", "5×", "20×"], "1×", (v) => (speed = parseInt(v, 10)));
 
@@ -864,7 +857,7 @@ export async function createSimulation(root, app) {
       return input.value === "" ? null : Number(input.value);
     };
     ui.calibration.replaceChildren(
-      h("p", { className: "note" }, "How this machine differs from the CAD, in mm. Leave a box empty to use the CAD value shown in grey. These values are kept on this Pi through updates. They change this model only, not the limits used for jogging and the file check."),
+      h("p", { className: "note" }, "How this machine differs from the CAD, in mm. Leave a box empty to use the CAD value shown in grey. These values are kept " + (app.online ? "in this browser." : "on this Pi through updates. They change this model only, not the limits used for jogging and the file check.")),
       h("table", {}, h("tr", {}, ["Axis", "Starts at", "Ends at", "Zero shift"].map((t) => h("th", {}, t))),
         rows.map((r) => h("tr", {}, h("td", {}, h("b", {}, r.a.letter)), [r.start, r.end, r.shift].map((x) => h("td", {}, x))))),
       h("p", { className: "note" }, "Starts at and ends at: what the axis reads at each end of its travel. Zero shift: how far the tool really is from the model's zero when the axis reads 0. Right, back and up are positive."),
@@ -884,7 +877,7 @@ export async function createSimulation(root, app) {
       if (!run) pose = park();
       arrange();
       if (run) { await start(); play(false); }
-      toast("Calibration saved on this Pi");
+      toast(`Calibration saved ${here}`);
     };
   }
   buildCalibration();
@@ -930,8 +923,9 @@ export async function createSimulation(root, app) {
     h("div", { className: "panel" },
       h("div", { className: "card" }, ui.modes, sandbox, live),
       h("div", { className: "card" }, settings),
+      h("div", { className: "card" }, guide),
       h("div", { className: "card" }, homing),
-      h("div", { className: "card" }, h("details", {}, h("summary", {}, "Calibration of this machine"), ui.calibration)))));
+      !app.online && h("div", { className: "card" }, h("details", {}, h("summary", {}, "Calibration of this machine"), ui.calibration)))));
 
   // A click, as opposed to a drag, on a clamp opens or closes it.
   let down = null;
