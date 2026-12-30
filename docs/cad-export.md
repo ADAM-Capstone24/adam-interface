@@ -43,9 +43,9 @@ The CAD file itself is not stored here. Keep your own backup. This repository is
 **Rings, L and U shapes:** one box around them would fill the opening and cause false collisions. Model them as separate bars, or add a rule with `shape = "boxes"` to `tools/cad/simplify.toml`, as `clamp_plate` does.
 
 ## The detailed look
-`machine_look.glb` comes from the same run, so both looks always show the same CAD. It has the same nodes, nesting and pivots as `machine.glb`; its meshes are called `<node>_look_1`, `_look_2` and so on, one per colour. Calibration station meshes are `frame_cal_look_N`, so the station can be shifted on its own.
+`machine_look.glb` comes from the same run, so both looks always show the same CAD. It has the same nodes, nesting and pivots as `machine.glb`; its meshes are called `<node>_look_1`, `_look_2` and so on, one per colour, with the outlines in `<node>_look_lines`. Calibration station meshes are `frame_cal_look_N` and `frame_cal_look_lines`, so the station can be shifted on its own.
 
-A new part appears in it by itself, in its CAD colour, if it is at least 10 mm long, or 20 mm on circuit boards and in the electrical box. Calibration station parts are always drawn. The rules are under `[look]` in `tools/cad/simplify.toml`. Aim for under 300,000 triangles and 10 MB; if it grows past that, raise `curve_tolerance` or the minimum sizes.
+A new part appears in it by itself, in the colour of the group it moves with, if it is at least 10 mm long, or 20 mm on circuit boards and in the electrical box. Calibration station parts are always drawn. The rules are under `[look]` in `tools/cad/simplify.toml`. Aim for under 300,000 triangles and 10 MB; if it grows past that, raise `curve_tolerance` or the minimum sizes.
 
 Not drawn: tools and sheet, which the page adds itself, and the clamps' small link plates.
 

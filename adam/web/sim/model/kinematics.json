@@ -37,8 +37,9 @@
  "look": {
   "file": "machine_look.glb",
   "triangles": 274564,
-  "meshes": 170,
-  "note": "For drawing only; collisions use machine.glb. It has the same nodes, nesting and pivots, with meshes named <node>_look_N. Calibration station meshes are frame_cal_look_N."
+  "lines": 131684,
+  "meshes": 238,
+  "note": "For drawing only; collisions use machine.glb. It has the same nodes, nesting and pivots, with meshes named <node>_look_N and outlines named <node>_look_lines. Calibration station meshes are frame_cal_look_N and frame_cal_look_lines."
  },
  "groups": {
   "frame": {

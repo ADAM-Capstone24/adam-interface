@@ -2,6 +2,7 @@
 
 Used by export_sim.py. Parts that move together and share a colour are merged
 into one mesh, because many separate parts slow a page down more than triangles.
+Each moving part also gets one mesh of outlines, like those of a CAD program.
 """
 import json
 import re
@@ -31,10 +32,37 @@ def matrix(node):
     return m
 
 
+def linear(color):
+    """glTF wants colours without the screen's gamma."""
+    return [((c / 255 + 0.055) / 1.055) ** 2.4 if c > 10 else c / 3294.6 for c in bytes.fromhex(color[1:])]
+
+
+def outline(points, corners, angle):
+    """The lines a CAD program draws: sharp corners and open borders of one part."""
+    _, first, same = np.unique(np.round(points, 3), axis=0, return_index=True, return_inverse=True)
+    t = same.ravel()[corners.ravel().astype(np.int64)].reshape(-1, 3)
+    t = t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])]
+    p = points[first]
+    n = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])
+    length = np.linalg.norm(n, axis=1)
+    t, n = t[length > 1e-9], n[length > 1e-9] / length[length > 1e-9][:, None]
+    edges = np.sort(np.vstack([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1)
+    faces = np.tile(np.arange(len(t)), 3)
+    order = np.lexsort((edges[:, 1], edges[:, 0]))
+    edges, faces = edges[order], faces[order]
+    start = np.flatnonzero(np.r_[True, (edges[1:] != edges[:-1]).any(axis=1)])
+    size = np.diff(np.r_[start, len(edges)])
+    sharp = size != 2
+    pair = start[size == 2]
+    sharp[size == 2] = (n[faces[pair]] * n[faces[pair + 1]]).sum(axis=1) < np.cos(np.radians(angle))
+    return p[edges[start[sharp]]].reshape(-1, 3)
+
+
 def collect(raw, rules, is_station):
     """Reads SolidCraft's own GLB. Returns {(node, name prefix, colour): [points, normals, triangles]}."""
     gltf, data = read_glb(raw)
     look, merged, skipped = rules["look"], defaultdict(lambda: ([], [], [])), 0
+    lines = defaultdict(list)
     for name in gltf.get("extensionsRequired", []):
         raise ValueError(f"unexpected glTF extension {name}")
 
@@ -72,13 +100,15 @@ def collect(raw, rules, is_station):
                                                 or re.match(look["skip"], node["name"])):
                     skipped += 1
                     continue
-                color = [0.6, 0.6, 0.6]
-                if "material" in p:
+                group = path[0].rsplit(":", 1)[0]
+                color = linear(rules["groups"].get(group, rules["toggle"])["look"])
+                if "material" in p and re.search(look["own_color"], "/".join(path + [node["name"]])):
                     color = gltf["materials"][p["material"]].get("pbrMetallicRoughness", {}).get("baseColorFactor", color)
-                key = where + (tuple(round(round(c * 12) / 12, 4) for c in color[:3]),)
+                key = where + (tuple(round(c, 2) for c in color[:3]),)
                 lists = merged[key]
                 first = sum(len(x) for x in lists[0])
                 lists[0].append(points)
+                lines[where].append(outline(points, values(p["indices"]), look["line_angle"]))
                 lists[1].append(values(p["attributes"]["NORMAL"]) @ here[:3, :3].T)
                 lists[2].append(values(p["indices"]).ravel().astype(np.int64) + first)
         for child in node.get("children", []):
@@ -87,12 +117,12 @@ def collect(raw, rules, is_station):
     root = gltf["nodes"][gltf["scenes"][0]["nodes"][0]]     # its transform only turns mm, Z up into metres, Y up
     for child in root["children"]:
         walk(child, np.eye(4), [])
-    return merged, skipped
+    return merged, lines, skipped
 
 
 def write_look(raw, machine, out, rules, is_station):
     """`machine` is the glTF of machine.glb. The new file has the same nodes, without the boxes."""
-    merged, skipped = collect(raw, rules, is_station)
+    merged, lines, skipped = collect(raw, rules, is_station)
     new = {"asset": {"version": "2.0", "generator": "ADAM export_sim.py"}, "scene": 0, "scenes": [{"nodes": [0]}],
            "nodes": [], "meshes": [], "materials": [], "accessors": [], "bufferViews": [], "buffers": []}
     index, pivot, data = {}, {}, bytearray()
@@ -133,7 +163,7 @@ def write_look(raw, machine, out, rules, is_station):
         if color not in colors:
             colors[color] = len(new["materials"])
             new["materials"].append({"pbrMetallicRoughness": {"baseColorFactor": [*color, 1],
-                                                              "metallicFactor": 0.1, "roughnessFactor": 0.6}})
+                                                              "metallicFactor": 0, "roughnessFactor": 0.85}})
         count[prefix] += 1
         name, small = f"{prefix}_look_{count[prefix]}", len(points) < 65536
         new["meshes"].append({"name": name, "primitives": [{"attributes": {
@@ -141,6 +171,22 @@ def write_look(raw, machine, out, rules, is_station):
             "NORMAL": store(normals, 5126, "VEC3", 34962)},
             "indices": store(t.astype("<u2" if small else "<u4"), 5123 if small else 5125, "SCALAR", 34963),
             "material": colors[color]}]})
+        new["nodes"].append({"name": name, "mesh": len(new["meshes"]) - 1})
+        new["nodes"][index[node]].setdefault("children", []).append(len(new["nodes"]) - 1)
+
+    segments = 0
+    ink = len(new["materials"])
+    new["materials"].append({"name": "lines", "pbrMetallicRoughness": {"baseColorFactor": [0.0168, 0.0194, 0.0242, 1],
+                                                                              "metallicFactor": 0, "roughnessFactor": 1}})
+    for (node, prefix), sets in sorted(lines.items()):
+        points = np.round(np.vstack(sets) - pivot[node], 2).astype("<f4")
+        points, back = np.unique(points, axis=0, return_inverse=True)
+        t = back.ravel()
+        segments += len(t) // 2
+        name, small = f"{prefix}_look_lines", len(points) < 65536
+        new["meshes"].append({"name": name, "primitives": [{"mode": 1, "attributes": {
+            "POSITION": store(points, 5126, "VEC3", 34962, min=points.min(0).tolist(), max=points.max(0).tolist())},
+            "indices": store(t.astype("<u2" if small else "<u4"), 5123 if small else 5125, "SCALAR", 34963), "material": ink}]})
         new["nodes"].append({"name": name, "mesh": len(new["meshes"]) - 1})
         new["nodes"][index[node]].setdefault("children", []).append(len(new["nodes"]) - 1)
 
@@ -153,4 +199,4 @@ def write_look(raw, machine, out, rules, is_station):
     out.write_bytes(struct.pack("<III", 0x46546C67, 2, 28 + len(text) + len(data))
                     + struct.pack("<II", len(text), 0x4E4F534A) + text
                     + struct.pack("<II", len(data), 0x004E4942) + bytes(data))
-    return {"triangles": triangles, "meshes": len(new["meshes"]), "skipped": skipped}
+    return {"triangles": triangles, "meshes": len(new["meshes"]), "skipped": skipped, "lines": segments}

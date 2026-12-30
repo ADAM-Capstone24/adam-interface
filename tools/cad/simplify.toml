@@ -17,21 +17,23 @@ top_tool_flip = 0
 bottom_tool_flip = 0
 
 # Moving groups. The name must match a top-level component in the CAD, and every
-# node of the group starts with "<name>_".
+# node of the group starts with "<name>_". "color" is for the simple shapes,
+# "look" for the detailed look.
 [groups]
-frame       = { color = "#8c9196" }
-clamp       = { color = "#3fa34d", parent = "frame" }
-clamp_width = { color = "#8fd694", parent = "clamp" }
-top_y       = { color = "#1f3a93", parent = "frame" }
-top_x       = { color = "#6fb7e9", parent = "top_y" }
-top_z       = { color = "#8e44ad", parent = "top_x" }
-bottom_v    = { color = "#c0392b", parent = "frame" }
-bottom_u    = { color = "#e67e22", parent = "bottom_v" }
-bottom_w    = { color = "#f1c40f", parent = "bottom_u" }
-box_door    = { color = "#b9bec4", parent = "frame" }
+frame       = { color = "#8c9196", look = "#cfd5db" }
+clamp       = { color = "#3fa34d", look = "#8fc9a0", parent = "frame" }
+clamp_width = { color = "#8fd694", look = "#b5dfae", parent = "clamp" }
+top_y       = { color = "#1f3a93", look = "#7f9ad6", parent = "frame" }
+top_x       = { color = "#6fb7e9", look = "#9fc3ee", parent = "top_y" }
+top_z       = { color = "#8e44ad", look = "#b9a5de", parent = "top_x" }
+bottom_v    = { color = "#c0392b", look = "#e39a86", parent = "frame" }
+bottom_u    = { color = "#e67e22", look = "#f0bd84", parent = "bottom_v" }
+bottom_w    = { color = "#f1c40f", look = "#e8d58a", parent = "bottom_u" }
+box_door    = { color = "#b9bec4", look = "#dde0e3", parent = "frame" }
 
 [toggle]
 color = "#2e7d32"
+look = "#a9c2ad"
 
 # Exported separately, or not at all.
 [not_in_machine]
@@ -42,11 +44,13 @@ components = ["top_tool", "bottom_tool", "sheet", "top_tool_mount", "bottom_tool
 [automatic]
 min_size = 15
 
-# The detailed look, machine_look.glb. It uses the CAD's own shapes and colours,
-# so these rules only decide what is too small to draw. Calibration station
+# The detailed look, machine_look.glb. It uses the CAD's own shapes, so these
+# rules only decide what is too small to draw, and how. Calibration station
 # parts are always drawn. The clamps' small link plates are not: they would need
 # a motion of their own.
 [look]
+line_angle = 25                    # degrees; corners sharper than this get an outline
+own_color = 'Base-Plate-ASM|Duet|/[1-4]$'    # box contents and E-stop keep their CAD colour
 curve_tolerance = 0.5              # mm; smaller is rounder and heavier
 min_size = 10                      # mm, longest side
 small_parts_path = 'Base-Plate-ASM|Duet'     # circuit boards and box contents
