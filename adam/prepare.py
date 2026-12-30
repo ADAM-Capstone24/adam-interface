@@ -110,7 +110,8 @@ class Preparation:
 
     def checks(self, basis: dict, collision: dict | None, live: dict) -> list[dict]:
         """The part of the list before a print that is about the setup. Every one
-        of these must be true, or the print is refused."""
+        of these must be true, or the print is refused. Only collisions that were
+        found can be accepted; `accept` is then the check that has to be named."""
         found = []
 
         def add(name, ok, text):
@@ -123,11 +124,12 @@ class Preparation:
                 f"Correct how far it sticks out ({out:g} mm), or the {'Z' if side == 'top' else 'W'} offset on the Duet")
         if not collision or collision["key"] != basis["key"]:
             add("Collisions", False, "Not checked with this setup yet")
+        elif any(live.get(a) is None or abs(live[a] - v) > NEAR for a, v in zip(ORDER, collision["start"])):
+            add("Collisions", False, "Not checked from where the tools are now")
         elif collision["hits"]:
             count = len(collision["hits"])
             add("Collisions", False, f"{count} collision{'s' if count > 1 else ''} found")
-        elif any(live.get(a) is None or abs(live[a] - v) > NEAR for a, v in zip(ORDER, collision["start"])):
-            add("Collisions", False, "Not checked from where the tools are now")
+            found[-1]["accept"] = collision["time"]
         else:
             add("Collisions", True, "None found, from where the tools are now")
         return found

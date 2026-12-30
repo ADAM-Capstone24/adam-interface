@@ -2,6 +2,7 @@
  *  The Pi applies the same checks again when Start is pressed. */
 import { h } from "./ui.js";
 
+const PHRASE = "PRINT ANYWAY";
 const SHEET = [["width", "Sheet width", 50, 450.4, 1], ["depth", "Sheet depth", 65, 482.5, 1], ["thickness", "Sheet thickness", 0.5, 1.5, 0.1]];
 
 export function createPrint(root, app) {
@@ -23,6 +24,12 @@ export function createPrint(root, app) {
   const list = h("ul", { className: "checks" });
   const hits = h("div", {});
   const ticks = h("div", { className: "ticks" });
+  const typed = h("input", { type: "text", autocomplete: "off", spellcheck: false, oninput: () => enable() });
+  const count = h("strong", {});
+  const danger = h("div", { className: "danger-box", hidden: true, role: "alert" }, count,
+    h("p", {}, "The tools or the machine may be damaged, and parts can break off. Look at each place in the simulator first, and keep a hand on the E-stop."),
+    h("label", {}, `To print anyway, type ${PHRASE}`, typed));
+  let accept = null;    // the collision check whose collisions would be accepted
   const note = h("p", { className: "note", role: "status" });
   const start = h("button", { className: "primary large", onclick: begin }, "Start print");
   root.replaceChildren(
@@ -32,7 +39,7 @@ export function createPrint(root, app) {
         h("div", { className: "card" }, h("h2", {}, "Setup"), fields,
           h("p", { className: "note" }, "The Simulation page and the collision check use these values too. Measure how far a tool sticks out from the end face of its holder to the tip."))),
       h("div", { className: "stack" }, h("div", { className: "card" }, h("h2", {}, "Checks"), list, hits),
-        h("div", { className: "card" }, h("h2", {}, "Confirm at the machine"), ticks, start, note))));
+        h("div", { className: "card" }, h("h2", {}, "Confirm at the machine"), ticks, danger, start, note))));
 
   const file = () => app.files().find((f) => f.id === id);
   const visible = () => id !== null && !root.hidden;
@@ -94,7 +101,7 @@ export function createPrint(root, app) {
   function autoCheck() {
     const collisions = ready.find((c) => c.name === "Collisions");
     const machine = ready.find((c) => c.name === "Machine");
-    if (!collisions || collisions.ok || file()?.collision?.hits.length || !machine?.ok || !app.state()?.you.name || app.checking() || tried === place()) return;
+    if (!collisions || collisions.ok || collisions.accept || !machine?.ok || !app.state()?.you.name || app.checking() || tried === place()) return;
     check();
   }
   async function check() {
@@ -121,7 +128,7 @@ export function createPrint(root, app) {
     part.replaceChildren(app.part(f));
     const working = app.checking() === f.id;
     const gap = f.collision?.gap;
-    list.replaceChildren(
+    list.replaceChildren(...[
       row(report ? report.result !== "blocked" : null, "File", !report ? "Being checked" : { pass: "Commands, limits and speeds are fine", warning: "Passed, with warnings", blocked: "Did not pass its check" }[report.result]),
       ...ready.map((c) => {
         if (c.name !== "Collisions") {
@@ -132,9 +139,15 @@ export function createPrint(root, app) {
       }),
       gap != null && !f.collision.hits.length && row(gap < basis.sheet.thickness / 2 ? "look" : true, "Space between the tips",
         `${gap < basis.sheet.thickness / 2 ? "Only" : "At least"} ${Math.max(0, gap).toFixed(1)} mm, for a ${basis.sheet.thickness} mm sheet`),
-    );
+    ].filter(Boolean));
     hits.replaceChildren(working ? "" : app.hits(f));
     drawTicks(f);
+    const found = working ? null : ready.find((c) => c.accept);
+    if (accept !== (found?.accept ?? null)) { accept = found?.accept ?? null; typed.value = ""; }   // another check: decide again
+    danger.hidden = !accept;
+    count.textContent = found ? `The collision check found ${found.text.replace(" found", "")}.` : "";
+    start.textContent = accept ? "Print despite collisions" : "Start print";
+    start.className = `large ${accept ? "stop" : "primary"}`;
     enable();
   }
 
@@ -156,10 +169,11 @@ export function createPrint(root, app) {
 
   function enable() {
     const state = app.state();
-    const open = ready.filter((c) => !c.ok).length;
+    const open = !ready.length || app.checking() === id || ready.some((c) => !c.ok && !c.accept);
     const left = [...ticks.querySelectorAll("input")].filter((i) => !i.checked).length;
     const why = !state ? "The Pi is not connected" : !state.you.name ? "Log in to print" : !state.you.control ? "Take control to print"
-      : open || file()?.report?.result === "blocked" ? "Every check has to pass first" : left ? "Tick every box after looking at the machine" : "";
+      : open || file()?.report?.result === "blocked" ? "Every check has to pass first" : left ? "Tick every box after looking at the machine"
+        : accept && typed.value.trim().toUpperCase() !== PHRASE ? `Type ${PHRASE} to accept the collisions` : "";
     start.disabled = Boolean(why) || Boolean(state?.transfer);
     note.textContent = why;
   }
@@ -167,8 +181,8 @@ export function createPrint(root, app) {
   async function begin() {
     const warnings = file().report.issues.some((i) => i.level === "warning");
     start.disabled = true;
-    try { await app.call(`files/${id}/start`, { accept_warnings: warnings }); } catch (e) { toast(e.message); return refresh(); }
-    confirmed = "";   // the next print is confirmed again
+    try { await app.call(`files/${id}/start`, { accept_warnings: warnings, accept_collisions: accept }); } catch (e) { toast(e.message); return refresh(); }
+    confirmed = typed.value = "";   // the next print is confirmed again
     location.hash = "#/control";
   }
 

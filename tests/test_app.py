@@ -306,6 +306,9 @@ def test_a_print_needs_a_clear_collision_check(rig):
     assert refused("Not checked with this setup")
     assert rig.cleared(file, [{"text": "top tool hits clamp 05", "line": 4, "pose": [0] * 6}]).status_code == 200
     assert refused("1 collision found")
+    # Accepted for this one check only
+    found = next(c for c in rig.client.get(f"/api/files/{file['id']}/ready").json() if c["name"] == "Collisions")
+    assert rig.post(f"/api/files/{file['id']}/start", accept_collisions=found["accept"] - 1).status_code == 409
     assert rig.cleared(file).json()["collision"]["hits"] == []
     # Another sheet makes the result worthless
     setup = {"sheet": {"width": 450, "depth": 450, "thickness": 1.5},
@@ -343,3 +346,20 @@ def test_collision_results_need_a_login_and_the_current_setup(rig):
     assert r.status_code == 409
     rig.post("/api/logout")
     assert rig.cleared(file).status_code == 401
+
+
+def test_print_despite_collisions(rig):
+    rig.ready()
+    file = rig.upload(GOOD + "G1 X10 F600\n")
+    ready = lambda: next(c for c in rig.client.get(f"/api/files/{file['id']}/ready").json() if c["name"] == "Collisions")
+    hit = {"text": "top tool hits clamp 05", "line": 4, "pose": [0] * 6}
+    rig.cleared(file, [hit])
+    old = ready()["accept"]
+    rig.cleared(file, [hit, {**hit, "text": "top tool hits clamp 06"}])   # another check, another decision
+    assert rig.post(f"/api/files/{file['id']}/start", accept_collisions=old).status_code == 409
+    assert rig.post(f"/api/files/{file['id']}/start", accept_collisions=ready()["accept"]).status_code == 200
+    finished(rig, 1)
+    assert rig.client.app.state.library.recent_runs()[0]["accepted"] == 2
+    assert any("accepting 2 collisions" in e["action"] for e in rig.client.app.state.library.recent_log())
+    # Something that is not a collision cannot be accepted
+    assert "accept" not in {k for c in rig.client.get(f"/api/files/{file['id']}/ready").json() if c["name"] != "Collisions" for k in c}

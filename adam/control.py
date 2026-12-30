@@ -323,12 +323,18 @@ class Control:
                   attempt("Travel", lambda: self.require_reach(file), "The file stays inside the travel set on the Duet")]
         return checks + self.setup_checks(file)
 
-    def check_startable(self, file: dict, accept_warnings: bool):
+    def check_startable(self, file: dict, accept_warnings: bool, accept_collisions: float | None = None) -> int:
+        """`accept_collisions` names the one collision check whose collisions were
+        accepted, so an acceptance never covers another setup, file or later check.
+        Returns how many were accepted."""
         self.require_ready(file, accept_warnings)
         self.require_reach(file)
         for check in self.setup_checks(file):
             if not check["ok"]:
+                if check.get("accept") and check["accept"] == accept_collisions:
+                    return len(file["collision"]["hits"])   # always the last check
                 raise Refused(f"{check['name']}: {check['text']}")
+        return 0
 
     def require_ready(self, file: dict, accept_warnings: bool = True):
         self.require_idle()
@@ -357,15 +363,15 @@ class Control:
             if low + shift < live[a]["min"] - 1e-3 or high + shift > live[a]["max"] + 1e-3:
                 raise Refused(f"{a} would leave the range set on the Duet")
 
-    def start(self, token: str, file: dict, accept_warnings: bool):
+    def start(self, token: str, file: dict, accept_warnings: bool, accept_collisions: float | None = None):
         name = self.require_holder(token)
-        self.check_startable(file, accept_warnings)
+        self.check_startable(file, accept_warnings, accept_collisions)
         self.transfer = {"id": file["id"], "name": file["name"], "progress": 0}
         self.bump()
         self.transfer_task = asyncio.create_task(
-            self._send_and_start(token, name, file, accept_warnings, self.stops))
+            self._send_and_start(token, name, file, accept_warnings, accept_collisions, self.stops))
 
-    async def _send_and_start(self, token, name, file, accept_warnings, stops):
+    async def _send_and_start(self, token, name, file, accept_warnings, accept_collisions, stops):
         def progress(value):
             if value - self.transfer["progress"] >= 0.01 or value == 1:
                 self.transfer["progress"] = round(value, 3)
@@ -382,14 +388,15 @@ class Control:
                 if self.stops != stops:
                     raise Refused("Stopped during upload")
                 self.require_holder(token)
-                self.check_startable(self.library.get(file["id"]) or file, accept_warnings)
+                accepted = self.check_startable(self.library.get(file["id"]) or file, accept_warnings, accept_collisions)
             finally:
                 self.transfer = transfer
             self.hold_until = time.monotonic() + 3
             await self.duet.gcode(f'M32 "{target}"')
-            self.library.start_run(file, target, name)
+            self.library.start_run(file, target, name, accepted)
             self.current_run, self.run_seen = self.library.open_run(), False
-            self.library.log(name, f"Started {file['name']}")
+            self.library.log(name, f"Started {file['name']}" + (
+                f", accepting {accepted} collision{'s' if accepted > 1 else ''} found by the check" if accepted else ""))
         except (Refused, DuetError) as e:
             self.library.log(name, f"{file['name']} was not started: {e}")
         except Exception as e:

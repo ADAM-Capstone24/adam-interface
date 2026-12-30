@@ -5,6 +5,7 @@ import { LETTERS, expand, simulate, indexAt, poseAt } from "./gcode.js";
 import { hit, pairs, sweep } from "./collide.js";
 import { boxTriangles, contact, createTracker, shifts, solidPairs, solidsOf, treeOf, walk } from "./precise.js";
 import { EXAMPLES, createGuide } from "./guide.js";
+import { createSheet } from "./sheet.js";
 import { EDGE, createCube, createSection, edgesOf } from "./cad.js";
 
 const MODEL = new URL("./model/", import.meta.url);
@@ -221,10 +222,8 @@ export async function createSimulation(root, app) {
       out: (kept.stickout ?? normalOut) - normalOut, mount: kin.tools.mount[side].point_cad_mm };
   });
 
-  const sheet = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1),
-    new THREE.MeshStandardMaterial({ color: 0xc9d3da, metalness: 0.3, roughness: 0.5, transparent: true, opacity: 0.55, depthWrite: false }));
-  sheet.add(edgesOf(sheet.geometry));
-  scene.add(sheet);
+  const metal = createSheet(scene);
+  const sheet = metal.mesh;
   const paths = [0x2b8fd0, 0xd98324].map((color) => {
     const line = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color, depthTest: false }));
     line.renderOrder = 2;
@@ -235,7 +234,7 @@ export async function createSimulation(root, app) {
 
   // --- state -----------------------------------------------------------------
   const setup = { sheet: true, size: [...kin.sheet.size_mm], thickness: kin.sheet.thickness_mm.default,
-    bar: bar.home, door: door.home, solid: true,
+    bar: bar.home, door: door.home, solid: true, path: false,
     detailed: Boolean(kin.look) && localStorage.getItem(LOOK) !== "simple" };
   const own = (letter) => calibration.axes[letter] ?? {};
   const duetAxis = (letter) => (source === "CAD" ? undefined
@@ -276,6 +275,9 @@ export async function createSimulation(root, app) {
   let checking = 0;
   let visible = false;
   let dirty = true;
+  let sheetAt = [0, 0, 1, 1];   // the sheet, [x0, y0, x1, y1] in the model
+  let formedWith = "";          // what the shape of the sheet was worked out with
+  let caughtUp = 0;             // seconds the live view has followed the machine
 
   // --- drawing ---------------------------------------------------------------
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, stencil: true });
@@ -301,6 +303,34 @@ export async function createSimulation(root, app) {
     camera.position.copy(orbit.target).add(way);
     orbit.update();
     dirty = true;
+  }
+
+  /** Close to the sheet, from the front and above. */
+  function lookAtSheet() {
+    const [x0, y0, x1, y1] = sheetAt;
+    orbit.target.set((x0 + x1) / 2, (y0 + y1) / 2, kin.sheet.bottom_face_cad_z - 10);
+    camera.position.copy(orbit.target).add(new THREE.Vector3(-190, -640, 480));
+    orbit.update();
+    dirty = true;
+  }
+
+  /** The whole path over a flat sheet. Once the sheet takes shape only the last part,
+   *  because the rest would cover it. */
+  function trail() {
+    const all = setup.path || !setup.sheet || !metal.touched || !run;
+    let [from, count] = [0, Infinity];
+    if (!all) {
+      const end = indexAt(run.times, time) + 1;
+      for (from = end; from > 0 && end - from < 4000;) {
+        const [a, b] = [from * 6 - 6, from * 6];
+        count = count === Infinity ? 0 : count;
+        count += Math.hypot(...[0, 1, 2].map((k) => (run.points[b + k] ?? run.points[a + k]) - run.points[a + k]));
+        from--;
+        if (count > 200) break;
+      }
+      count = end - from;
+    }
+    for (const p of paths) p.geometry.setDrawRange(from, count);
   }
 
   // Solid parts as drawn now, and the simple shapes a click is tested on
@@ -364,8 +394,7 @@ export async function createSimulation(root, app) {
     // A sheet rests against the front clamps, so a shallower one sits further forward.
     const front = y - kin.sheet.size_mm[1] / 2;
     sheet.visible = setup.sheet;
-    sheet.scale.set(setup.size[0], setup.size[1], setup.thickness);
-    sheet.position.set(x, front + setup.size[1] / 2, kin.sheet.bottom_face_cad_z + setup.thickness / 2);
+    sheetAt = [x - setup.size[0] / 2, front, x + setup.size[0] / 2, front + setup.size[1]];
     const detailed = setup.detailed && look3d.length > 0;
     for (const p of parts) p.mesh.userData.normal.visible = p.edges.visible = !detailed;
     for (const p of look3d) p.mesh.visible = detailed;
@@ -393,6 +422,12 @@ export async function createSimulation(root, app) {
       return { name: p.name, group: p.group, mesh: p.mesh, box: [...b.min.toArray(), ...b.max.toArray()] };
     });
     if (setup.sheet) boxes.push(...sheetEdges());
+    const free = opening();
+    const [ox, oy, oz] = kin.machine_frame.origin_in_cad_mm;
+    const local = (b) => [b[0] - ox, b[1] - oy, b[2] - ox, b[3] - oy];
+    metal.build(local(sheetAt), local(free ?? sheetAt), setup.thickness, [ox, oy, oz]);
+    const now = JSON.stringify([setup.thickness, tools.map((t) => [t.out, t.chosen]), axes.map(shift)]);
+    if (now !== formedWith) { formedWith = now; reform(); }
     const outlines = tools.map((t) => {
       const [x, y, z] = t.mount;
       const rings = t.variants[t.chosen].rings;
@@ -409,17 +444,31 @@ export async function createSimulation(root, app) {
     return [0, 0.5, 1].map((k) => toOffset(ends.map(([low, high]) => low + (high - low) * k)));
   };
 
+  /** The space between the clamp plates, [x0, y0, x1, y1] in the model. */
+  function opening() {
+    const [left, right, front, back] = ["clamp_plate_left", "clamp_plate_right", "clamp_plate_front", "clamp_width_plate"].map((name) => boxes.find((b) => b.name === name)?.box);
+    return left && right && front && back ? [left[3], front[4], right[0], back[1]] : null;
+  }
+  /** Where both tips are for a pose, as form.js needs them: x, y, end and radius. */
+  function tipsOf(at) {
+    return tools.map((t, i) => [at[i * 3] + shift(axes[i * 3]), at[i * 3 + 1] + shift(axes[i * 3 + 1]),
+      at[i * 3 + 2] + shift(axes[i * 3 + 2]) + (i ? t.out : -t.out), t.variants[t.chosen].tip_radius_mm]);
+  }
+  /** Start again with a flat sheet. */
+  function reform() {
+    if (mode === "gcode" && run) metal.use(run, tipsOf); else metal.clear();
+    dirty = true;
+  }
+
   /** The part of the sheet over the clamp plates. The middle is meant to be
    *  touched and pressed out of shape, so it is not tested. */
   function sheetEdges() {
-    const of = (name) => boxes.find((b) => b.name === name)?.box;
-    const [left, right, front, back] = ["clamp_plate_left", "clamp_plate_right", "clamp_plate_front", "clamp_width_plate"].map(of);
-    if (!left || !right || !front || !back) return [];
-    const z0 = sheet.position.z - setup.thickness / 2;
-    const [x0, x1] = [-1, 1].map((k) => sheet.position.x + k * setup.size[0] / 2);
-    const [y0, y1] = [-1, 1].map((k) => sheet.position.y + k * setup.size[1] / 2);
-    return [["left", x0, y0, left[3], y1], ["right", right[0], y0, x1, y1],
-      ["front", x0, y0, x1, front[4]], ["back", x0, back[1], x1, y1]]
+    const free = opening();
+    if (!free) return [];
+    const z0 = kin.sheet.bottom_face_cad_z;
+    const [x0, y0, x1, y1] = sheetAt;
+    return [["left", x0, y0, free[0], y1], ["right", free[2], y0, x1, y1],
+      ["front", x0, y0, x1, free[1]], ["back", x0, free[3], x1, y1]]
       .filter(([, a, b, c, d]) => c > a && d > b)
       .map(([name, a, b, c, d]) => ({ name: `sheet_${name}`, group: "sheet", box: [a, b, z0, c, d, z0 + setup.thickness] }));
   }
@@ -499,6 +548,7 @@ export async function createSimulation(root, app) {
   /** Show a prepared run. The time stays where it is. */
   function use(next) {
     run = next;
+    reform();
     const offset = kin.machine_frame.origin_in_cad_mm;
     paths.forEach((line, side) => {
       const count = run.times.length;
@@ -691,7 +741,7 @@ export async function createSimulation(root, app) {
     arrange(false);
     showSource();
     if (file.size <= BIGGEST) use(await prepare(ui.code.value));
-    else { run = null; ui.result.replaceChildren(h("p", { className: "muted" }, `${file.name} is too long to play here, so only this position is shown.`)); }
+    else { run = null; reform(); ui.result.replaceChildren(h("p", { className: "muted" }, `${file.name} is too long to play here, so only this position is shown.`)); }
     if (hit?.pose) {
       if (run) seek(timeAt(hit));
       pose = [...hit.pose];
@@ -753,7 +803,7 @@ export async function createSimulation(root, app) {
         hits.slice(0, 30).map(([text, c]) => h("li", {}, jump(c.line, c.time), " ", text)),
         run.issues.map((i) => h("li", {}, jump(i.line, timeOf(i.line)), " ", i.message,
           i.count > 1 && h("span", { className: "muted" }, ` (${i.count} times)`)))),
-      h("p", { className: "note" }, `${real ? "Tested on the real shapes, to within about 1 mm," : "A first test on simple shapes, until the detailed model has loaded,"} for the clamps and sheet as set below. Forming the sheet, springback and cables are not included. ${app.online ? "" : "This does not replace the file check."}`));
+      h("p", { className: "note" }, `${real ? "Tested on the real shapes, to within about 1 mm," : "A first test on simple shapes, until the detailed model has loaded,"} for the clamps and sheet as set below. The formed shape of the sheet, springback and cables are not included. ${app.online ? "" : "This does not replace the file check."}`));
   }
 
   // --- live --------------------------------------------------------------------
@@ -860,7 +910,9 @@ export async function createSimulation(root, app) {
     } }, app.online ? "Save" : "Save to Files"),
       app.online && h("button", { onclick: () => app.download(name.value.trim() || "program", ui.code.value) }, "Download")),
     h("p", { className: "note" }, app.online ? "Saved programs stay in this browser. Download one to keep it or pass it on." : "This only moves the model. To run a program on the machine, save it to Files, where it goes through the normal check. Files called with M98 are copied into the saved program."));
-  const live = h("div", { hidden: true }, ui.live);
+  const live = h("div", { hidden: true }, ui.live,
+    h("p", { className: "note" }, "The sheet is formed from the moment you open this view."),
+    h("button", { onclick: () => reform() }, "Flatten the sheet"));
   // --- homing scripts ----------------------------------------------------------
   const homing = h("details", { hidden: !scripts.length });
   function buildHoming() {
@@ -926,6 +978,8 @@ export async function createSimulation(root, app) {
     paths.forEach((p) => (p.visible = mode === "gcode"));
     play(false);
     if (mode === "gcode" && run) seek(time);
+    caughtUp = 0;
+    reform();
     followLive();
     dirty = true;
   }
@@ -981,6 +1035,7 @@ export async function createSimulation(root, app) {
       try { localStorage.setItem(LOOK, v ? "detailed" : "simple"); } catch { /* not kept */ }
       if (v) showLook();
     }),
+    tick("Whole tool path while forming", setup.path, (v) => (setup.path = v)),
     tick("See through the frame", false, (v) => (setup.solid = !v)),
     h("div", { className: "row small" }, h("span", {}, "Electrical box door"), ui.doorState, ui.door)].filter(Boolean));
   buildSettings();
@@ -1121,7 +1176,8 @@ export async function createSimulation(root, app) {
   const cutMenu = h("details", { className: "menu" }, h("summary", {}, "Cut open"), h("div", {}, cuts, cutRow));
   const cube = createCube(h, camera, look);
   ui.view.append(renderer.domElement, ui.touching,
-    h("div", { className: "tools" }, homeButton, h("button", { onclick: fit, title: "Bring the whole machine into view" }, "Fit"), cutMenu),
+    h("div", { className: "tools" }, homeButton, h("button", { onclick: fit, title: "Bring the whole machine into view" }, "Fit"),
+      h("button", { onclick: lookAtSheet, title: "Look at the sheet from close by" }, "Sheet"), cutMenu),
     h("div", { className: "views" }, cube.element, h("button", { onclick: () => look("Angle") }, "Angle"), ui.clamps));
   root.replaceChildren(h("div", { className: "simulation" },
     h("div", { className: "stage" }, ui.view, console_, transport, ui.readout),
@@ -1166,10 +1222,15 @@ export async function createSimulation(root, app) {
         pose = pose.map((v, i) => v + (livePose[i] - v) * Math.min(1, dt * 6));
         place();
       }
+      // The way from an earlier pose to the machine's is not a real movement.
+      caughtUp += dt;
+      if (caughtUp > 1.5 && !unknown.length) metal.press(tipsOf(pose)); else metal.lift();
     }
+    if (setup.sheet && metal.step(mode === "gcode" ? time : null, Math.min(40, Math.max(8, dt * 400)))) dirty = true;
     if (!dirty) return;   // nothing moved: no drawing, so an open tab stays cool
     dirty = false;
     mark();
+    trail();
     const origins = zeros();
     values.forEach((v, i) => (v.textContent = unknown.includes(LETTERS[i]) ? "–" : (Math.round((pose[i] - (mode === "gcode" ? origins[i] : 0)) * 100) / 100 || 0).toFixed(2)));
     scene.updateMatrixWorld();
@@ -1205,6 +1266,6 @@ export async function createSimulation(root, app) {
       if (!on) { visible = false; play(false); }
     },
     // For tests and the browser console.
-    inspect: () => ({ pose, run, tracker, time, boxes, pairs: allPairs, touching: ui.touching.textContent, calibration, tools, axes, indexAt }),
+    inspect: () => ({ metal, pose, run, tracker, time, boxes, pairs: allPairs, touching: ui.touching.textContent, calibration, tools, axes, indexAt }),
   };
 }

@@ -75,6 +75,10 @@ Also requested on 2026-12-29:
 - The main view of a print file is the 3D model of the sheet being printed. Photos at the start and end of a print are welcome but not necessary, and not if they take too much space or slow things down
 - Every page must line up and look professional, to Apple's standard
 
+Requested on 2026-12-30:
+- In the simulator the sheet metal is pushed as the tool tip moves: approximate geometry, not finite elements, no springback. It should show roughly what to expect while the sheet is formed
+- A print can go ahead despite collisions, but only after the person has seen a warning and acknowledged the risk
+
 Wanted, later:
 - G-code path visualisation
 - Simulation with a 3D machine model: collisions and paths that should not run

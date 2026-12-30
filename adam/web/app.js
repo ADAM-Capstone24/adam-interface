@@ -333,7 +333,8 @@ function runRow(run, withFile) {
   return h("tr", {}, h("td", {}, when(run.started)),
     withFile && h("td", {}, run.name), h("td", {}, run.who),
     h("td", {}, run.ended ? time(run.ended - run.started) : "–"),
-    h("td", {}, h("span", { className: `badge ${tone}` }, label)),
+    h("td", {}, h("span", { className: `badge ${tone}` }, label),
+      run.accepted > 0 && h("div", { className: "muted" }, `${run.accepted} collision${run.accepted > 1 ? "s" : ""} accepted`)),
     h("td", {}, h("div", { className: "photos" }, ["start", "end"].filter((m) => run.photos.includes(m)).map((m) => {
       const url = `/api/runs/${run.id}/${m}.jpg`;
       return h("a", { href: url, target: "_blank", title: m === "start" ? "At the start" : "At the end" }, h("img", { src: url, alt: `Photo at the ${m} of the print`, loading: "lazy" }));

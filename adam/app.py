@@ -66,6 +66,7 @@ class Address(BaseModel):
 
 class Start(BaseModel):
     accept_warnings: bool = False
+    accept_collisions: float | None = None   # the time of the check whose collisions are accepted
 
 
 class Answer(BaseModel):
@@ -446,7 +447,7 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
 
     @app.post("/api/files/{file_id}/start")
     async def start(file_id: str, body: Start, me=Operator):
-        control().start(me["token"], find(file_id), body.accept_warnings)
+        control().start(me["token"], find(file_id), body.accept_warnings, body.accept_collisions)
         return {}
 
     # --- live updates --------------------------------------------------------

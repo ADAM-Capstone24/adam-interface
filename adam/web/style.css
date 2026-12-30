@@ -40,6 +40,7 @@ button.primary { background: var(--accent); color: var(--on); }
 button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 86%, black); }
 button.primary:disabled { background: var(--fill); color: color-mix(in srgb, var(--muted) 60%, transparent); }
 button.danger:not(:disabled) { color: var(--bad); }
+button.stop:not(:disabled) { background: var(--stop); color: #fff; }
 button.large { width: 100%; height: 48px; font-size: 16px; }
 button.icon { padding: 0; width: 40px; font-size: 17px; }
 button.link { height: auto; padding: 0; background: none; color: var(--accent); font-weight: 400; }
@@ -206,6 +207,10 @@ th { color: var(--muted); font-size: 13px; }
 .checks .wait i { background: none; border: 2px solid var(--line); border-top-color: var(--accent); animation: turn 1s linear infinite; }
 @keyframes turn { to { transform: rotate(1turn); } }
 .ticks { margin-bottom: 16px; }
+.danger-box { margin-bottom: 16px; padding: 16px; border-radius: 10px; background: light-dark(#fdeceb, #3b1a18); border: 1px solid var(--bad); }
+.danger-box strong { color: var(--bad); }
+.danger-box p { margin: 8px 0 12px; }
+.danger-box input { display: block; width: 100%; margin-top: 6px; }
 .ticks .check:first-child { margin-top: 0; }
 
 /* --- history, log, system --- */

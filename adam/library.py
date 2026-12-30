@@ -57,6 +57,8 @@ class Library:
             CREATE TABLE IF NOT EXISTS log (
                 id INTEGER PRIMARY KEY, time REAL, who TEXT, action TEXT);
         """)
+        if "accepted" not in {c["name"] for c in self.db.execute("PRAGMA table_info(runs)")}:
+            self.db.execute("ALTER TABLE runs ADD COLUMN accepted INTEGER DEFAULT 0")   # collisions
         self.pool = ProcessPoolExecutor(
             1, mp_context=multiprocessing.get_context("spawn"), initializer=_low_priority)
         self.tasks: set[asyncio.Task] = set()
@@ -181,11 +183,11 @@ class Library:
         self.on_change()
 
     # --- print history -------------------------------------------------------
-    def start_run(self, file: dict, target: str, who: str):
+    def start_run(self, file: dict, target: str, who: str, accepted: int = 0):
         with self.db:
             self.db.execute("UPDATE runs SET ended = ?, result = 'unknown' WHERE ended IS NULL", (time.time(),))
-            self.db.execute("INSERT INTO runs (file_id, name, target, who, started) VALUES (?,?,?,?,?)",
-                            (file["id"], file["name"], target, who, time.time()))
+            self.db.execute("INSERT INTO runs (file_id, name, target, who, started, accepted) VALUES (?,?,?,?,?,?)",
+                            (file["id"], file["name"], target, who, time.time(), accepted))
         self.on_change()
         self.on_run(self.open_run()["id"], "start")
 
@@ -214,7 +216,7 @@ class Library:
 
     def recent_runs(self, limit: int = 200) -> list[dict]:
         return [{**dict(r), "photos": self.taken.get(r["id"], [])} for r in self.db.execute(
-            "SELECT id, file_id, name, who, started, ended, result FROM runs ORDER BY id DESC LIMIT ?",
+            "SELECT id, file_id, name, who, started, ended, result, accepted FROM runs ORDER BY id DESC LIMIT ?",
             (limit,))]
 
     def log(self, who: str, action: str):
