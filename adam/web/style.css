@@ -61,6 +61,24 @@ main { max-width: 1200px; margin: 0 auto; padding: 20px; }
 .segments button:last-child { border-radius: 0 6px 6px 0; }
 .segments button[aria-pressed=true] { background: var(--text); color: var(--card); border-color: var(--text); }
 
+.camera { position: relative; aspect-ratio: 16 / 9; max-height: 56vh; margin: 0 auto 16px; overflow: hidden; display: grid; place-items: center;
+  border: 1px solid var(--line); border-radius: 10px; background: #111416; }
+.camera img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.camera.old img { opacity: .35; }
+.camera .note { position: relative; max-width: 90%; padding: 8px 14px; border-radius: 6px; background: #000a; color: #fff; text-align: center; }
+.camera button { position: absolute; top: 10px; right: 10px; padding: 3px 10px; min-height: 32px; font-size: 13px; }
+@media (min-width: 1240px) {
+  main:has(#control:not([hidden]) > .camera:not([hidden])) { max-width: 1800px; }
+  #control:has(> .camera:not([hidden])) { display: grid; grid-template: "camera controls" auto "sensing controls" 1fr / minmax(0, 1fr) 740px; gap: 16px; align-items: start; }
+  .camera { grid-area: camera; width: 100%; max-height: 72vh; margin: 0; }
+  .controls { grid-area: controls; } .sensing { grid-area: sensing; }
+  .camera:not([hidden]) ~ .controls .sides { margin: 0; }
+}
+
+.found { list-style: none; padding: 0; margin: 12px 0; }
+.found li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+#system .card + .card { margin-top: 16px; }
+
 .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
 .side { --accent: var(--top); }
 .side.bottom { --accent: var(--bottom); }

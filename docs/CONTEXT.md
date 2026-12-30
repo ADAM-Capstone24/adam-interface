@@ -65,8 +65,11 @@ Also requested on 2026-12-29:
 - Machine offsets are changed on the Duet; the simulator must know them
 - The Pi must read the Duet's config file whenever it changes, so that programs tried in the simulator follow its limits, speeds and so on, before anything goes to the machine
 
+Also requested on 2026-12-29:
+- A way to find the Duet on the network and choose it in the interface
+- A camera view of the machine on the Control page of the web version (probably a USB camera, not selected), active only while someone watches
+
 Wanted, later:
-- Camera feed (probably USB, not selected), active only while someone watches
 - G-code path visualisation
 - Simulation with a 3D machine model: collisions and paths that should not run
 - File storage and browsing, progress bars, load sensor display, small automations
@@ -78,7 +81,7 @@ Access:
 
 ## HMI (on hold, web interface first)
 - Small touchscreen on the machine, always on, connected to the Pi.
-- Basic functions only: progress, perhaps jogging. No simulation, preview or camera.
+- Very different from the web version: only the controls and what is necessary. No camera, simulator or preview. Confirmed on 2026-12-29: it still has to be built, once the screen is there.
 
 ## Deliverable beyond code
 - Several machines (for example 5), each with its own Pi, must be able to install from the GitHub repository by following clear instructions.

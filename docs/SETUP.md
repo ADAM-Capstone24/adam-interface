@@ -55,15 +55,11 @@ The interface starts by itself whenever the Pi has power.
 ## 5. Connect the Duet (when the machine is ready)
 1. Connect the Duet to one of the router's LAN ports with an Ethernet cable. The Pi stays on the router's Wi-Fi, or uses another LAN port; there is no cable between the Pi and the Duet. If the router has no LAN port left and you want the Pi on a cable, add a small network switch. The expansion boards connect to the Duet's CAN socket, not to the router.
 2. Open http://192.168.8.1, find the Duet in the **Clients** list, and reserve its IP address so that it never changes. Older router firmware has this under **Network > LAN**. Restart the Duet afterwards.
-3. On the Pi, run `sudo adam-interface settings` and change the Duet lines, using its address:
+3. On the machine's web page, log in, take control, open **System** and press **Find Duet**. Press **Use** next to yours, and enter its password if it has one. If the search does not find it, use **Enter address**. From then on the Pi connects by itself, and refuses another Duet that answers at the same address.
 
-```toml
-[duet]
-url = "http://192.168.8.50"
-password = ""
-```
+   The Duet needs its network switched on in `config.g`: `M552 P0.0.0.0 S1` and `M586 P0 S1`. The address can also be set with `sudo adam-interface settings`, in the `[duet]` lines; the latest change counts.
 
-4. **Before moving anything**, set this machine's measured limits in the same file. The defaults are placeholders. Add one block per axis that differs:
+4. **Before moving anything**, set this machine's measured limits with `sudo adam-interface settings`. The defaults are placeholders. Add one block per axis that differs:
 
 ```toml
 [[axes]]
@@ -72,7 +68,12 @@ min = 0
 max = 295
 ```
 
-5. Set a password on the Duet (`M551` in its `config.g`) and put it in `password` above. Without one, anyone on the Wi-Fi can bypass this interface.
+5. Set a password on the Duet (`M551` in its `config.g`), then connect to it again under **System** with that password. Without one, anyone on the Wi-Fi can bypass this interface.
+
+## 6. Camera (optional)
+Plug a USB camera into the Pi and open the Control page. Nothing has to be set up. The camera must support MJPEG, as nearly all USB webcams do; the ribbon-cable Pi cameras are not supported.
+
+It is on only while someone has the Control page open, and anyone on the network can watch, as with the rest of the page. Four people can watch at once (`max_viewers`); people who are logged in are never refused. Size and speed are under `[camera]` in the settings; the defaults are in `config/machine.toml`. If the picture stutters over Wi-Fi, lower them or connect the Pi by cable.
 
 ## Update a machine
 On the machine's web page, log in, take control, and open **System > Check for updates > Update now**. The Pi downloads the new version from GitHub, so the router needs internet access at that moment.

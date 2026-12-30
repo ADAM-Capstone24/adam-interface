@@ -161,6 +161,7 @@ main() {
 # Step 2: set up whatever version is now in $APP. Always run as its own process.
 finish() {
   packages curl python3-venv avahi-daemon
+  packages v4l-utils || echo "Note: the camera software could not be installed. Everything else works."
   id adam >/dev/null 2>&1 || useradd --system --user-group --home-dir "$DATA" --shell /usr/sbin/nologin adam
   printf '{"commit": "%s", "date": "%s", "branch": "%s", "repo": "%s"}\n' \
     "$(git -C "$APP" rev-parse HEAD)" "$(git -C "$APP" log -1 --format=%cI)" \

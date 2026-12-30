@@ -30,8 +30,10 @@ def merge(old, new):
 
 
 class Duet:
-    def __init__(self, url: str, password: str = "", transport=None, on_reply=None):
+    def __init__(self, url: str, password: str = "", transport=None, on_reply=None,
+                 board: str | None = None):
         self.password = password
+        self.board = board   # the unique ID it must have, once it was chosen from a list
         self.on_reply = on_reply or (lambda text: None)
         self.http = httpx.AsyncClient(
             base_url=url, transport=transport, timeout=httpx.Timeout(5, connect=2)
@@ -95,6 +97,9 @@ class Duet:
                     self.model[key] = r["result"]
                 elif key in live:
                     self.model[key] = merge(self.model[key], live[key])
+            answers = ((self.model.get("boards") or [{}])[0] or {}).get("uniqueId")
+            if self.board and answers and answers != self.board:
+                raise DuetError("A different Duet answers at this address. Choose yours again under System")
             if seqs.get("reply") != self.seqs.get("reply"):
                 text = (await self._request("GET", "/rr_reply")).text.strip()
                 if text:

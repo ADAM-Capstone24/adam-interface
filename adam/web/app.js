@@ -1,3 +1,4 @@
+import { createCamera } from "./camera.js";
 import { $, ask, closeDialog, h, openDialog, segments, toast } from "./ui.js";
 
 let motion = null;
@@ -56,6 +57,7 @@ function connect() {
       version = data.version;
       setup(data.motion);
       loadUpdate();
+      loadDuet();
     }
     if (data.type === "state") { state = data.state; render(); simulation?.live(state); }
     if (data.type === "files") { files = data.files; runs = data.runs; renderFiles(); renderRuns(); simulation?.files(); }
@@ -187,6 +189,7 @@ function render() {
   renderSession();
   renderJob();
   renderUpdate();
+  renderDuet();
   setEnabled();
 }
 
@@ -465,6 +468,72 @@ function renderUpdate() {
   });
 }
 
+let duet = null;        // which Duet the Pi uses
+let found = null;       // the last search: null, "searching" or a list
+async function loadDuet() {
+  try { duet = await read("duet"); } catch { return; }
+  renderDuet();
+}
+
+async function findDuet() {
+  found = "searching";
+  renderDuet();
+  try { found = await call("duet/find"); } catch (e) { found = null; toast(e.message); }
+  renderDuet();
+}
+
+const plain = (url) => url.replace("http://", "");
+
+/** `board` is one from the list, or nothing to type an address. */
+function duetDialog(board) {
+  closeDialog();
+  const address = h("input", { required: true, value: board ? plain(board.url) : "", readOnly: Boolean(board), placeholder: "192.168.8.50", autocomplete: "off" });
+  const password = h("input", { type: "password", autocomplete: "off" });
+  const error = h("p", { className: "error", role: "alert" });
+  $("dialog").replaceChildren(h("form", {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      error.textContent = "";
+      try {
+        await call("duet", { url: address.value, password: password.value });
+        found = null;
+        closeDialog();
+        toast("Connecting to the Duet");
+      } catch (err) { error.textContent = err.message; }
+    },
+  }, h("h2", {}, board?.name ? `Use ${board.name}?` : "Use this Duet?"),
+    h("label", {}, "Address", address),
+    h("label", {}, "Duet password (leave empty if it has none)", password),
+    h("p", { className: "note" }, "This page will then move that machine. Check its positions and limits before you home or jog."), error,
+    h("div", { className: "row" },
+      h("button", { type: "button", onclick: () => closeDialog() }, "Back"),
+      h("button", { className: "primary" }, "Connect"))));
+  openDialog();
+}
+
+async function simulatedDuet() {
+  if (await ask("Use the simulated Duet?", ["This page will no longer show or control the real machine."], "Use simulated")) act("duet", { url: "simulated" });
+}
+
+function renderDuet() {
+  if (!duet || !state) return;
+  const { you, demo, status } = state;
+  const offline = status === "disconnected";
+  keyed($("duet"), JSON.stringify([duet, found, you, demo, offline, offline && state.error]), () => [
+    h("p", {}, demo ? "Using the simulated Duet." : `Using the Duet at ${plain(duet.url)}. `, !demo && h("span", { className: offline ? "error" : "muted" }, offline ? state.error : "Connected")),
+    ...(duet.fixed ? [h("p", { className: "note" }, "The demo always uses its simulated Duet.")] : [
+      Array.isArray(found) && (found.length ? h("ul", { className: "found" }, found.map((b) => h("li", {},
+        h("div", {}, h("strong", {}, b.name || b.type || "Duet"), h("div", { className: "muted" }, [plain(b.url), b.name && b.type, b.state === "password" && "needs a password", b.state === "full" && "no free connections"].filter(Boolean).join(" · "))),
+        !demo && b.url === duet.url ? h("span", { className: "muted" }, "In use") : h("button", { disabled: !you.control, onclick: () => duetDialog(b) }, "Use"))))
+        : h("p", {}, "No Duet found. Check that it is on, and connected to the same router as the Pi.")),
+      h("div", { className: "row" },
+        h("button", { disabled: !you.name || found === "searching", onclick: findDuet }, found === "searching" ? "Searching" : "Find Duet"),
+        h("button", { disabled: !you.control, onclick: () => duetDialog() }, "Enter address"),
+        !demo && h("button", { disabled: !you.control, onclick: simulatedDuet }, "Use simulated")),
+      !you.name ? h("p", { className: "note" }, "Log in to search.") : !you.control && h("p", { className: "note" }, "Take control to choose a Duet."),
+    ])].filter(Boolean));
+}
+
 // --- dialogs ---------------------------------------------------------------------
 const check = (text) => h("label", {}, h("input", { type: "checkbox", required: true }), " ", text);
 
@@ -481,6 +550,7 @@ function loginDialog() {
         await call("login", { name: name.value, password: password.value });
         closeDialog();
         reconnect();
+        camera.restart();   // a full camera has room for people who log in
       } catch (err) { error.textContent = err.message; }
     },
   }, h("h2", {}, "Log in to operate the machine"),
@@ -529,12 +599,14 @@ async function showSimulation(visible) {
   simulation?.show(!$("simulation").hidden);
 }
 
+const camera = createCamera($("camera"), $("show-camera"));
 const PAGES = ["control", "files", "history", "simulation", "log", "system"];
 function route() {
   const page = PAGES.find((p) => location.hash === `#/${p}`) ?? "control";
   for (const id of PAGES) $(id).hidden = id !== page;
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.hash === `#/${page}`));
   showSimulation(page === "simulation");
+  camera.show(page === "control");
 }
 addEventListener("hashchange", () => { route(); scrollTo(0, 0); });
 route();

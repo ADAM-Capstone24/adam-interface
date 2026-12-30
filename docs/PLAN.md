@@ -29,6 +29,8 @@ HMI touchscreen ---/                          |                                 
 | 14 | The simulator is also published on GitHub Pages as a static site, built from the same files | The owner wants others to practise with a link (2026-12-29). No server to run, nothing connects to a machine, and it stays the same as the Pi's page |
 | 15 | The simulation follows the Duet's live object model (travel, speed, acceleration, jerk, offsets). `config.g` is read as well, for changes that are not active yet | The live state includes `config-override.g` and later changes. The owner wants the config file followed when it changes (2026-12-29), and an edited file only counts after a restart. The last values are kept in `duet.json` for when the machine is off |
 | 16 | Everything stored is forced onto the card before it counts as saved, and an update cut off by a power loss is undone at the next start | Owner's request of 2026-12-29. The owner does not want a backup option |
+| 17 | The Duet is searched for and chosen on the System page, never connected to on its own. The choice is in `duet-link.json`, with the board's unique ID | It moves a machine, so a person decides. The service cannot write the settings file; whichever was changed last counts |
+| 18 | Camera: a USB camera that makes JPEG pictures itself, read with `v4l2-ctl`, passed on over a WebSocket where the page asks for each picture | Nothing is encoded on the Pi, slow viewers skip pictures, and a frozen picture is noticed. No full screen button, because Stop must stay visible |
 
 ## The link with the Duet
 - The Pi starts every exchange over HTTP; the Duet never calls the Pi. The Pi asks for the state every 0.4 s while a page is open or a job runs, otherwise every 2 s, and sends commands and files over the same link.
@@ -69,10 +71,13 @@ Results are pass / warning / blocked, with line numbers. A check applies to one 
    2. **Tools tab:** list of tools and which one is fitted on each side. The Simulation page has its own simple tool choice for now
    3. **Collision check** in the file check on the Pi, and tool gap (check 3)
    4. The real calibration values, once the machine is measured
-7. **Camera** on demand, with its own viewer limit
+7. **Camera: built**, on demand and with its own viewer limit. Tested with a pretend camera only; no real USB camera yet
 8. **Load recording per job** (live values already show if the Duet reports them)
 9. **Commissioning** on the real machine, late January 2027
-10. **HMI page** (on hold)
+10. **HMI page** (on hold until the screen exists; still to be built). A separate small page from the same backend, at its own address, made for touch:
+    - Has: status, Stop, positions, jog, home, job progress with pause / resume / cancel, and messages from the Duet
+    - Has not: camera, simulation, previews, uploads, settings. It must not load their code either
+    - To decide: whether it needs the password, and whether a job can be started there
 
 "Done" means tested against the simulated Duet only.
 
@@ -103,6 +108,8 @@ Drawing happens on the user's device. The live view is for the web page, not the
 ## To verify
 - The simulation assumes the Duet restores G90/G91, units and feed rate after an M98 file. Confirm on the real Duet.
 - Z and W limits in `config/machine.toml` changed from 0..80 to -80..60 and -105..40, to match the zero on the clamp plate. The Duet's `config.g` must use the same zero and directions.
+- The camera on a real Pi: the picture itself, the load on the Pi and the Wi-Fi with several viewers.
+- Find Duet with a real Duet. It searches the 254 addresses next to the Pi's own, which fits the GL.iNet router.
 - How much of the tool rod must stay in the holder, and how it is clamped. The CAD hole is 50 mm deep, so a tool cannot go in further than drawn (94.4 mm out). The page warns past 120 mm out, which is a guess.
 - That the real Duet reports `speed`, `acceleration` and `jerk` per axis in mm/min, mm/s² and mm/min, as its documentation says.
 - That the real Duet reports `min`, `max`, `machinePosition` and `userPosition` per axis as the simulated one does, with tool offsets included in the difference.

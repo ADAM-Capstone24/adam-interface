@@ -15,7 +15,7 @@ Web interface, hosted on a Raspberry Pi, for a double-sided incremental sheet me
 - The camera must not stream or encode when nobody is watching.
 - Anyone on the network may watch without logging in. A viewer limit protects the Pi (owner agreed it can exceed 4); operators and the HMI are never refused.
 - G-code comes finished from a slicer on a PC. Do not build slicing here.
-- The HMI is on hold; work on the web interface.
+- The HMI is on hold; work on the web interface. It will be a separate page with only the controls and what is necessary: no camera, simulator or preview (`docs/PLAN.md`, phase 10).
 - UI: clean, fairly minimal, easy to understand.
 - Record important information in these files so any later session or agent can resume.
 
@@ -25,6 +25,7 @@ Web interface, hosted on a Raspberry Pi, for a double-sided incremental sheet me
 
 ## Code map
 - `adam/duet.py` Duet HTTP client; `adam/fake_duet.py` simulated Duet
+- `adam/finder.py` finds Duets on the network and stores the chosen one; `adam/camera.py` and `adam/web/camera.js` the camera view
 - `adam/duet_config.py` limits and speeds from the Duet's `config.g`, for the simulation; its text may hold a password, so never store or send it
 - `adam/control.py` every rule about what may be sent, by whom, when
 - `adam/checker.py` G-code file check; raise `VERSION` when its rules change

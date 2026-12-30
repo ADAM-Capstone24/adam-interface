@@ -31,14 +31,18 @@
 
 <main>
   <section id="control">
+    <div class="camera" id="camera"></div>
+    <div class="controls">
     <div class="toolbar">
       <div class="field"><span>Step (mm)</span><div class="segments" id="steps"></div></div>
       <div class="field"><span>Speed (mm/min)</span><div class="segments" id="feeds"></div></div>
       <div class="spacer"></div>
+      <button id="show-camera" hidden>Show camera</button>
       <button id="home-all">Home all</button>
     </div>
     <div class="sides" id="sides"></div>
-    <div class="card">
+    </div>
+    <div class="card sensing">
       <h2>Sensors</h2>
       <div class="sensors" id="sensors"></div>
     </div>
@@ -73,6 +77,10 @@
     <div class="card narrow">
       <h2>Software</h2>
       <div id="update"></div>
+    </div>
+    <div class="card narrow">
+      <h2>Duet</h2>
+      <div id="duet"></div>
     </div>
   </section>
 </main>
