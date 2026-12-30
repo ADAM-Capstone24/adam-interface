@@ -64,6 +64,13 @@ def test_assumed_modes_are_reported(run):
     assert "absolute positioning assumed" in messages(run("G1 X1 F600\n"))
 
 
+def test_preview(run):
+    assert run(HEAD + "G0 X5 Y5\nG0 X50\n")["preview"] is None              # travel only
+    assert run(HEAD + "G0 U5 V5\nG1 U50 F600\n")["preview"]                 # bottom tool only
+    assert run(HEAD + "G1 X50 Y50 F600\nG2 X50 Y50 I10 J0\n")["preview"]    # full circle
+    assert run(HEAD + "G1 X5 Y5 F600\nG1 X1e9\nG1 X999999999\n")["result"] == "blocked"
+
+
 def test_empty_file_is_blocked(run):
     assert run("; nothing\n")["result"] == "blocked"
 

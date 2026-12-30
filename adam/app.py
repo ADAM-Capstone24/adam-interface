@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -19,6 +19,7 @@ from . import config
 from .control import Control, Refused
 from .duet import Duet, DuetError
 from .library import EXTENSIONS, Library, safe_name
+from .simulation import Calibration, CalibrationError, CalibrationStore
 from .updates import UpdateError, Updates
 
 SESSION_HOURS = 12
@@ -70,6 +71,7 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
     pages: dict[WebSocket, dict] = {}
     failures: list[float] = []
     updates = app_updates or Updates(data)
+    calibration = CalibrationStore(data)
     max_viewers = cfg["server"]["max_viewers"]
     max_upload = cfg["server"]["max_upload_mb"] * 1024 * 1024
 
@@ -106,6 +108,10 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
     @app.exception_handler(UpdateError)
     async def update_error(request, exc):
         return JSONResponse({"detail": str(exc)}, 502)
+
+    @app.exception_handler(CalibrationError)
+    async def calibration_error(request, exc):
+        return JSONResponse({"detail": str(exc)}, 422)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -230,6 +236,17 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
         library().log(name, "Started an update")
         return updates.info()
 
+    # --- 3D model --------------------------------------------------------------
+    @app.get("/api/calibration")
+    async def read_calibration():
+        return calibration.read()
+
+    @app.post("/api/calibration")
+    async def write_calibration(body: Calibration, me=Operator):
+        saved = calibration.write(body)
+        library().log(me["name"], "Changed the 3D model calibration")
+        return saved
+
     # --- files ---------------------------------------------------------------
     @app.get("/api/files")
     async def files():
@@ -265,6 +282,15 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
         if not file:
             raise HTTPException(404, "File not found")
         return file
+
+    @app.get("/api/files/{file_id}/preview.png")
+    async def preview(file_id: str):
+        find(file_id)
+        path = library().preview(file_id)
+        if not path.exists():
+            raise HTTPException(404, "No preview")
+        # The page adds the check version to the address, so this never goes stale.
+        return FileResponse(path, headers={"Cache-Control": "max-age=31536000, immutable"})
 
     @app.delete("/api/files/{file_id}")
     async def delete(file_id: str, me=Operator):
@@ -315,7 +341,7 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
                 if log:
                     log_seen = log[-1]["id"]
                     await ws.send_text(json.dumps({"type": "log", "entries": log}))
-                files = json.dumps({"type": "files", "files": library().all()})
+                files = json.dumps({"type": "files", "files": library().all(), "runs": library().recent_runs()})
                 if files != files_seen:
                     files_seen = files
                     await ws.send_text(files)

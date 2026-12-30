@@ -14,6 +14,7 @@ function h(tag, props = {}, ...children) {
 let motion = null;
 let state = null;
 let files = [];
+let runs = [];
 let selected = null;
 let step = 1;
 let feed = null;
@@ -68,8 +69,8 @@ function connect() {
       setup(data.motion);
       loadUpdate();
     }
-    if (data.type === "state") { state = data.state; render(); }
-    if (data.type === "files") { files = data.files; renderFiles(); }
+    if (data.type === "state") { state = data.state; render(); simulation?.live(state); }
+    if (data.type === "files") { files = data.files; runs = data.runs; renderFiles(); renderRuns(); }
     if (data.type === "log") renderLog(data.entries);
   };
   ws.onclose = (event) => {
@@ -88,6 +89,7 @@ function reconnect() {
 }
 function lost(text) {
   state = null;
+  simulation?.live(null);
   $("banner").replaceChildren(text);
   $("banner").className = "bad";
   $("banner").hidden = false;
@@ -295,27 +297,73 @@ async function cancelJob() {
 const BADGE = { pass: "Passed", warning: "Warnings", blocked: "Blocked" };
 const size = (n) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`);
 
+const RESULT = { completed: ["Completed", "pass"], cancelled: ["Cancelled", "warning"], stopped: ["Stopped", "blocked"], unknown: ["Result unknown", ""] };
+const when = (seconds) => new Date(seconds * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+
+function picture(file) {
+  return h("div", { className: "picture" }, file.preview
+    ? h("img", { src: `/api/files/${file.id}/preview.png?v=${file.preview}`, alt: "", loading: "lazy" })
+    : file.report ? "No picture" : "Checking");
+}
+
 function renderFiles() {
   if (!files.some((f) => f.id === selected)) selected = files[0]?.id ?? null;
-  $("file-list").replaceChildren(...(files.length ? files.map((f) => h("button", {
+  const words = $("search").value.toLowerCase();
+  const shown = files.filter((f) => f.name.toLowerCase().includes(words));
+  $("file-list").replaceChildren(...(shown.length ? shown.map((f) => h("button", {
     className: `item${f.id === selected ? " selected" : ""}`,
     "aria-pressed": String(f.id === selected),
-    onclick: () => { selected = f.id; renderFiles(); },
-  }, h("div", {}, h("div", { className: "name" }, f.name),
-      h("div", { className: "muted" }, `${size(f.size)} · ${f.uploader} · ${new Date(f.uploaded * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`)),
+    onclick: () => {
+      selected = f.id;
+      renderFiles();
+      if (innerWidth <= 860) $("detail").scrollIntoView({ behavior: "smooth" });
+    },
+  }, picture(f), h("div", { className: "name" }, f.name),
+    h("div", { className: "muted" }, f.runs ? `Printed ${f.runs} time${f.runs > 1 ? "s" : ""}` : "Not printed yet"),
     h("span", { className: `badge ${f.report?.result ?? ""}` }, BADGE[f.report?.result] ?? "Checking")))
-    : [h("div", { className: "empty" }, "No files yet")]));
+    : [h("div", { className: "empty" }, files.length ? "No file matches" : "No files yet")]));
   renderDetail();
 }
+
+function openFile(id) {
+  selected = id;
+  $("search").value = "";
+  renderFiles();
+  location.hash = "#/files";
+}
+
+function runRow(run, withFile) {
+  const [label, tone] = RESULT[run.result] ?? ["Running", ""];
+  return h("tr", {}, h("td", {}, when(run.started)),
+    withFile && h("td", {}, run.name), h("td", {}, run.who),
+    h("td", {}, run.ended ? time(run.ended - run.started) : "–"),
+    h("td", {}, h("span", { className: `badge ${tone}` }, label)),
+    withFile && h("td", {}, files.some((f) => f.id === run.file_id)
+      ? h("button", { onclick: () => openFile(run.file_id) }, "Open file")
+      : h("span", { className: "muted" }, "File deleted")));
+}
+
+function renderRuns() {
+  $("run-list").replaceChildren(runs.length
+    ? h("div", { className: "scroll" }, h("table", {},
+        h("tr", {}, ["Started", "File", "By", "Time taken", "Result", ""].map((t) => h("th", {}, t))),
+        runs.map((run) => runRow(run, true))))
+    : h("div", { className: "empty" }, "Prints will be listed here"));
+}
+$("search").oninput = renderFiles;
 
 function renderDetail() {
   const file = files.find((f) => f.id === selected);
   if (!file) return $("detail").replaceChildren(h("div", { className: "empty" }, "Upload a file to see its check results"));
   const report = file.report;
-  const start = h("button", { id: "start", className: "primary", onclick: () => startDialog(file) }, "Start job");
+  const history = runs.filter((run) => run.file_id === file.id).slice(0, 10);
+  const start = h("button", { id: "start", className: "primary", onclick: () => startDialog(file) }, file.runs ? "Print again" : "Start print");
   start.dataset.ok = report && report.result !== "blocked" ? "1" : "0";
-  $("detail").replaceChildren(
+  $("detail").replaceChildren(...[
     h("h2", {}, file.name),
+    picture(file),
+    file.preview && h("p", { className: "note" }, "Seen from above. Colour shows tool height: blue is lowest, orange is highest."),
+    h("p", { className: "muted" }, `${size(file.size)} · uploaded by ${file.uploader}, ${when(file.uploaded)}`),
     ...(!report ? [h("p", { className: "muted" }, "Checking the file. Large files can take a minute or more.")] : [
       h("div", { className: `badge ${report.result}` },
         { pass: "Passed the file check", warning: "Can run after you accept the warnings", blocked: "Cannot run" }[report.result]),
@@ -330,7 +378,9 @@ function renderDetail() {
       h("p", { className: "note" }, "Checked: commands, axis limits and feed rates. Not checked: tools touching each other, the clamps or the frame."),
     ].filter(Boolean)),
     h("div", { className: "row" }, start,
-      h("button", { className: "danger", disabled: !state?.you.name, onclick: () => deleteFile(file) }, "Delete")));
+      h("button", { className: "danger", disabled: !state?.you.name, onclick: () => deleteFile(file) }, "Delete")),
+    ...(history.length ? [h("h2", { className: "later" }, "Print history"),
+      h("div", { className: "scroll" }, h("table", {}, history.map((run) => runRow(run, false))))] : [])].filter(Boolean));
   setEnabled();
 }
 
@@ -347,7 +397,7 @@ async function startDialog(file) {
     check("The right tools are fitted on both sides"),
     check("The machine is clear and the E-stop is within reach"),
     warnings.length > 0 && check(`I have read the ${warnings.length} warning${warnings.length > 1 ? "s" : ""}`),
-  ].filter(Boolean), "Start job");
+  ].filter(Boolean), "Start print");
   if (ok) act(`files/${file.id}/start`, { accept_warnings: warnings.length > 0 });
 }
 
@@ -367,7 +417,7 @@ function upload(file) {
     $("drop-note").textContent = "It is checked automatically after upload";
     let data = {};
     try { data = JSON.parse(request.responseText); } catch { /* handled below */ }
-    if (request.status === 200) { selected = data.id; renderFiles(); }
+    if (request.status === 200) { selected = data.id; renderFiles(); if (location.hash === "#/simulation") toast(`Saved to Files as ${data.name}`); }
     else toast(typeof data.detail === "string" ? data.detail : "The upload failed");
   };
   request.send(file);
@@ -507,11 +557,35 @@ $("home-all").onclick = async () => {
   if (await ask("Home all axes?", ["All axes will move. Make sure the machine is clear."], "Home all")) act("home", { axes: [] });
 };
 
-const PAGES = ["control", "files", "log", "system"];
+// The 3D page is large, so it loads the first time it is opened.
+let simulation = null;
+let simulationLoading = false;
+async function showSimulation(visible) {
+  if (visible && !simulation && !simulationLoading) {
+    simulationLoading = true;
+    $("simulation").replaceChildren(h("div", { className: "empty", role: "status" }, "Loading the 3D model"));
+    try {
+      const { createSimulation } = await import("./sim/sim.js");
+      simulation = await createSimulation($("simulation"), {
+        h, call, toast, segments, maxFeed: () => motion?.max_feed ?? 3000, loggedIn: () => Boolean(state?.you.name),
+        save: (name, text) => upload(new File([text], name, { type: "text/plain" })),
+      });
+      simulation.live(state);
+    } catch (e) {
+      console.error(e);
+      $("simulation").replaceChildren(h("div", { className: "empty" }, `The 3D view could not start: ${e.message}`));
+    }
+    simulationLoading = false;
+  }
+  simulation?.show(!$("simulation").hidden);
+}
+
+const PAGES = ["control", "files", "history", "simulation", "log", "system"];
 function route() {
   const page = PAGES.find((p) => location.hash === `#/${p}`) ?? "control";
   for (const id of PAGES) $(id).hidden = id !== page;
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.hash === `#/${page}`));
+  showSimulation(page === "simulation");
 }
 addEventListener("hashchange", () => { route(); scrollTo(0, 0); });
 route();

@@ -31,6 +31,20 @@ Changes to files in `adam/web/` appear when you reload the page. Restart the com
 
 4. Commit, push, and open a pull request. **Merge it only when you would run it on a real machine.**
 
+## Change the 3D model
+Edit the CAD, run one command, and merge the result like any other change. See [cad-export.md](cad-export.md) for the steps and [SIMULATION.md](SIMULATION.md) for how the page works.
+
+## Update the 3D library
+Rarely needed. `adam/web/vendor/three.js` is three.js bundled into one file, so machines need no build step. To rebuild it, on a computer with Node, put these lines in `entry.js`:
+
+```js
+export * from "three";
+export { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+export { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+```
+
+Then run `npm i three esbuild` and `npx esbuild entry.js --bundle --minify --format=esm --outfile=three.js`.
+
 ## Release it
 1. Merge the pull request into `main`.
 2. On one machine's page: **System > Check for updates > Update now**. Try it there first.

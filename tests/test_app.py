@@ -157,6 +157,48 @@ def test_stop_during_upload_prevents_start(rig, monkeypatch):
     assert not any("M32" in s for s in rig.machine.sent)
 
 
+def runs(rig):
+    return [(r["name"], r["result"]) for r in rig.client.app.state.library.recent_runs()]
+
+
+def finished(rig, count):
+    rig.wait(lambda s: len(runs(rig)) == count and all(r[1] for r in runs(rig)))
+
+
+def test_history_records_how_each_print_ended(rig):
+    rig.ready()
+    short, long = rig.upload(GOOD, "short.gcode"), rig.upload(LONG, "long.gcode")
+    rig.post(f"/api/files/{short['id']}/start")
+    finished(rig, 1)
+    rig.client.app.state.control.hold_until = 0
+    rig.post(f"/api/files/{long['id']}/start")
+    rig.wait(lambda s: s["status"] == "processing")
+    rig.post("/api/job/pause")
+    rig.wait(lambda s: s["status"] == "paused")
+    rig.post("/api/job/cancel")
+    finished(rig, 2)
+    rig.wait(lambda s: s["status"] == "idle")
+    rig.client.app.state.control.hold_until = 0
+    rig.post(f"/api/files/{long['id']}/start")
+    rig.wait(lambda s: s["status"] == "processing")
+    rig.post("/api/stop")
+    finished(rig, 3)
+    assert runs(rig) == [("long.gcode", "stopped"), ("long.gcode", "cancelled"), ("short.gcode", "completed")]
+    file = next(f for f in rig.client.get("/api/files").json() if f["id"] == long["id"])
+    assert file["runs"] == 2 and file["last_run"]
+    # History outlives the file.
+    rig.client.delete(f"/api/files/{long['id']}", headers={"X-Adam": "1"})
+    assert len(runs(rig)) == 3
+
+
+def test_preview_picture(rig):
+    rig.login()
+    file = rig.upload(GOOD)
+    r = rig.client.get(f"/api/files/{file['id']}/preview.png")
+    assert r.status_code == 200 and r.content.startswith(b"\x89PNG")
+    assert rig.client.get("/api/files/none/preview.png").status_code == 404
+
+
 def test_bad_uploads(rig):
     headers = {"X-Adam": "1"}
     assert rig.client.post("/api/files?name=a.gcode", content="G1", headers=headers).status_code == 401

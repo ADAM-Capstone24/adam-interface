@@ -13,6 +13,8 @@
   <nav>
     <a href="#/control">Control</a>
     <a href="#/files">Files</a>
+    <a href="#/history">History</a>
+    <a href="#/simulation">Simulation</a>
     <a href="#/log">Log</a>
     <a href="#/system">System</a>
   </nav>
@@ -48,11 +50,18 @@
           <strong id="drop-title">Choose or drop a G-code file</strong>
           <span class="muted" id="drop-note">It is checked automatically after upload</span>
         </label>
-        <div id="file-list"></div>
+        <input type="search" id="search" placeholder="Search files" aria-label="Search files">
+        <div id="file-list" class="gallery"></div>
       </div>
       <div class="card" id="detail"></div>
     </div>
   </section>
+
+  <section id="history" hidden>
+    <div class="card"><div id="run-list"></div></div>
+  </section>
+
+  <section id="simulation" hidden></section>
 
   <section id="log" hidden>
     <div class="card"><div id="log-list"></div></div>

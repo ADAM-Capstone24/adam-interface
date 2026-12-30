@@ -8,7 +8,9 @@ Not covered: contact between the two tools, or with clamps, frame and gantry.
 import math
 import re
 
-VERSION = 1  # raise when the rules change, so stored results are redone
+from .preview import Preview
+
+VERSION = 2  # raise when the rules change, so stored results are redone
 
 WORD = re.compile(r"([A-Z])([-+]?(?:\d+\.?\d*|\.\d+))|(\S)")
 CODE = re.compile(r"([GMT])(-?\d+(?:\.\d+)?)(?![\d.])")
@@ -58,11 +60,16 @@ def _arc_extremes(start, end, centre, clockwise):
     if sweep < 1e-9:
         sweep = math.tau
     points = [end]
+    steps = max(8, min(200, int(radius * sweep)))
+    first = math.atan2(start[1] - cy, start[0] - cx)
+    turn = -sweep if clockwise else sweep
+    path = [(cx + radius * math.cos(first + turn * i / steps),
+             cy + radius * math.sin(first + turn * i / steps)) for i in range(steps + 1)]
     for k in range(4):
         angle = k * math.pi / 2
         if (angle - a0) % math.tau <= sweep:
             points.append((cx + radius * math.cos(angle), cy + radius * math.sin(angle)))
-    return points, radius, radius * sweep
+    return points, path, radius, radius * sweep
 
 
 def check(path: str, rules: dict) -> dict:
@@ -76,6 +83,8 @@ def check(path: str, rules: dict) -> dict:
     mode_set = units_set = False
     scale = 1.0
     feed = None
+    # The picture shows the top tool; the bottom one only if the top never moves.
+    pictures = {"XYZ": Preview(), "UVW": Preview()}
     moves = 0
     seconds = 0.0
     number = 0
@@ -203,6 +212,7 @@ def check(path: str, rules: dict) -> dict:
                 rep.warn("feed-missing", number, "Moves before a feed rate (F) is set")
 
             distance = None
+            path = None
             if kind > 1:
                 if "X" not in limits or "Y" not in limits or not ("I" in words or "J" in words):
                     rep.block("arc", number, "Arcs must be given with I and J in the XY plane")
@@ -213,7 +223,7 @@ def check(path: str, rules: dict) -> dict:
                     end = (target.get("X", start[0]), target.get("Y", start[1]))
                     centre = (start[0] + words.get("I", 0) * scale,
                               start[1] + words.get("J", 0) * scale)
-                    points, radius, distance = _arc_extremes(start, end, centre, kind == 2)
+                    points, path, radius, distance = _arc_extremes(start, end, centre, kind == 2)
                     if abs(math.hypot(end[0] - centre[0], end[1] - centre[1]) - radius) > 0.05:
                         rep.block("arc-end", number, "Arc end point does not lie on the arc")
                     for x, y in points:
@@ -226,6 +236,19 @@ def check(path: str, rules: dict) -> dict:
                     (v - pos[a]) ** 2 for a, v in target.items() if pos[a] is not None))
             if feed:
                 seconds += distance / min(feed, max_feed) * 60
+            if kind:   # G0 only travels
+                for (a, b, c), picture in pictures.items():
+                    if (a in target or b in target) and not (a == "U" and pictures["XYZ"].cells):
+                        x0, y0, z0 = pos.get(a), pos.get(b), pos.get(c)
+                        if x0 is None or y0 is None:
+                            continue
+                        z0 = z0 or 0.0
+                        z1 = target.get(c, z0)
+                        if path and a == "X":
+                            for (px, py), (qx, qy) in zip(path, path[1:]):
+                                picture.line(px, py, z0, qx, qy, z1)
+                        else:
+                            picture.line(x0, y0, z0, target.get(a, x0), target.get(b, y0), z1)
             pos.update(target)
 
     if not moves:
@@ -237,5 +260,6 @@ def check(path: str, rules: dict) -> dict:
         "lines": number,
         "moves": moves,
         "seconds": round(seconds),
+        "preview": pictures["XYZ"].png() or pictures["UVW"].png(),
         "bounds": {a: [round(low[a], 4), round(high[a], 4)] for a in limits if a in low},
     }

@@ -29,6 +29,8 @@ class Control:
         self.transfer: dict | None = None    # {"name", "progress"}
         self.transfer_task: asyncio.Task | None = None
         self.stops = 0
+        self.current_run = library.open_run()       # the print being recorded, also after a restart
+        self.run_seen = self.current_run is not None
         self.is_updating = lambda: False     # set by the app
         self.hold_until = 0.0                # waiting for a command to show in the status
         self.jog_end = 0.0
@@ -283,6 +285,8 @@ class Control:
                 self.transfer = transfer
             self.hold_until = time.monotonic() + 3
             await self.duet.gcode(f'M32 "{target}"')
+            self.library.start_run(file, target, name)
+            self.current_run, self.run_seen = self.library.open_run(), False
             self.library.log(name, f"Started {file['name']}")
         except (Refused, DuetError) as e:
             self.library.log(name, f"{file['name']} was not started: {e}")
@@ -292,6 +296,30 @@ class Control:
         finally:
             self.transfer = None
             self.bump()
+
+    def follow_run(self):
+        """Records how the current print ended, from what the Duet reports."""
+        if not self.current_run or not self.duet.connected:
+            return
+        if self.status == "halted":
+            result = "stopped"
+        elif self.status != "idle":
+            self.run_seen = self.run_seen or self.status != "busy"
+            return
+        elif time.monotonic() < self.hold_until and not self.run_seen:
+            return   # sent, but not started yet
+        else:
+            job = self.duet.model.get("job", {})
+            if job.get("lastFileName") != self.current_run["target"]:
+                result = "unknown"   # for example, the Duet was restarted
+            elif job.get("lastFileCancelled"):
+                result = "cancelled"
+            elif job.get("lastFileAborted"):
+                result = "stopped"
+            else:
+                result = "completed" if self.run_seen else "unknown"
+        self.library.end_run(self.current_run["id"], result)
+        self.current_run = None
 
     # --- polling -------------------------------------------------------------
     async def run(self, viewers):
@@ -305,7 +333,8 @@ class Control:
                 log.exception("Polling the Duet failed")
                 self.duet.connected = self.duet.session = False
                 self.duet.error = "Internal error while reading the Duet"
+            self.follow_run()
             count, tokens = viewers()
             self.check_presence(tokens)
             self.bump()
-            await asyncio.sleep(0.4 if count or self.transfer else self.idle_poll)
+            await asyncio.sleep(0.4 if count or self.transfer or self.current_run else self.idle_poll)

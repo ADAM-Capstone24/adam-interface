@@ -23,6 +23,7 @@ HMI touchscreen ---/                          |                                 
 | 8 | HMI is a separate lightweight page from the same backend | Shared logic, small footprint |
 | 9 | Machine dimensions, limits and axis map live in one config file | Usable by jogging, validation and simulation alike |
 | 10 | A fake Duet server is part of the repo | Development and tests without the machine |
+| 11 | Simplified CAD files live in the repository and are made by one script; what was measured on a machine lives on its Pi | A CAD update reaches every Pi through the normal update and cannot overwrite a machine's calibration |
 
 ## Control and safety
 - The hardwired E-stop is the safety function. Software stop (M112) is a convenience and must be labelled as such.
@@ -47,15 +48,38 @@ Results are pass / warning / blocked, with line numbers. A check applies to one 
 1. **Foundation: done.** Backend, simulated Duet, live status, viewer limit, control lock
 2. **Control: done.** Homing, jogging, stop and reset, action log. No free-form G-code console, on purpose: it would bypass the jog limits
 3. **Files: done.** Upload, library, checks 1-2, send to Duet, start / pause / resume / cancel, progress
-4. **Toolpath preview**, then check 3 (tool gap)
-5. **Deployment: in progress.** Installer, service, updates from the web page with rollback, `docs/SETUP.md` and `docs/DEVELOPMENT.md` written; rehearsed on Ubuntu, not yet on a Pi. Tailscale guide still to do
-6. **Camera** on demand, with its own viewer limit
-7. **3D machine simulation**, check 4 (needs CAD)
+4. **Deployment: done.** Installer, service, updates from the web page with rollback. Installed on a real Pi (`adam.local`) on 2026-12-25. The Update button itself has not yet been used on a real Pi. Tailscale guide still to do
+5. **File gallery and print history: done.** Pictures drawn during the file check; each print's result recorded from the Duet's status
+6. **Digital twin** (see below)
+   1. **3D view, Sandbox and live view: first version done**, with the owner's CAD, a collision test in the browser and per-machine calibration (`docs/SIMULATION.md`)
+   2. **Tools tab:** list of tools and which one is fitted on each side. The Simulation page has its own simple tool choice for now
+   3. **Collision check** in the file check on the Pi, and tool gap (check 3)
+   4. The real calibration values, once the machine is measured
+7. **Camera** on demand, with its own viewer limit
 8. **Load recording per job** (live values already show if the Duet reports them)
 9. **Commissioning** on the real machine, late January 2027
 10. **HMI page** (on hold)
 
 "Done" means tested against the simulated Duet only.
+
+## Digital twin
+One model, three uses. The model and G-code reader are shared, so the three cannot disagree.
+
+- **Before a print:** the collision check runs on the Pi as part of the file check, because a browser could be bypassed. It uses simplified solid shapes made from the CAD, since testing full CAD against millions of moves is too slow on a Pi. The 3D view shows where a problem is.
+- **During a print:** the view follows the positions the Duet reports, about twice a second, smoothed in between. It runs roughly half a second behind and shows reported, not measured, positions.
+- **Sandbox:** runs wholly in the browser. It never sends anything to the machine and needs no login or control. The only way out is saving to Files, where the normal check applies.
+
+**Machine model:** one `machine.glb` with one origin. Part name prefixes give the moving group, with colours as backup. `tools/cad/export_sim.py` makes it (`docs/cad-export.md`).
+
+**Tools (proposed, not built):** each tool has a tip shape, tip and shank diameter, and a length from a fixed mounting point. The operator picks the fitted tool on each side; a print cannot start until both are confirmed, and the history records them.
+- G-code gives tip positions, so one file works with any tool length. The length difference has to be applied as an offset by the Duet, which does all motion control.
+- Candidate: one Duet tool that holds both the Z and the W offset, set by the interface before a print. To verify on the real Duet, including the sign, before it may move the machine.
+- Tip diameter is different: the slicer's path depends on it. A file made for another diameter gives a wrong part, so the diameter should be compared, not corrected.
+- `G10` and `T` commands inside files stay blocked or flagged, so a file cannot change the offsets.
+
+Collision rules: tool against tool must keep at least the sheet thickness; tools may touch the sheet; everything else must keep a safety margin. A pass covers the modelled geometry only, not sheet springback, lost steps, or a wrong zero position.
+
+Drawing happens on the user's device. The live view is for the web page, not the HMI, unless the Pi proves fast enough.
 
 ## Verified facts
 - 6XD: 6 external step/dir/enable drivers with fault inputs, none on board; Ethernet; CAN-FD expansion; RRF 3.4+. ([Duet hardware overview](https://docs.duet3d.com/Duet3D_hardware/Hardware_overview))
@@ -63,6 +87,8 @@ Results are pass / warning / blocked, with line numbers. A check applies to one 
 - Forum report: on a standalone 6XD with active-low external drivers, queued moves could re-enable drivers after M112. Reported fixed in 3.5, with a backport planned for 3.4.7. Confirm firmware version and test. ([thread](https://forum.duet3d.com/topic/33989/movement-after-m112-e-stop))
 
 ## To verify
+- Z and W limits in `config/machine.toml` changed from 0..80 to -80..60 and -105..40, to match the zero on the clamp plate. The Duet's `config.g` must use the same zero and directions.
+- How far a tool can slide in its holder. The model assumes 20 mm each way.
 - Load cells: no built-in HX711/ADS1220 support was found in RRF; analog amplifier or reading on the Pi are candidates.
 - How RRF applies feed rate to combined XYZ + UVW moves.
 - What M37 simulation does and does not check. Assume it is no substitute for our checks.
@@ -82,4 +108,6 @@ Depth steps of 25 microns over 80 mm are 3,200 loops. At 0.6-1.2 m per loop and 
 3. What does the E-stop cut?
 4. A sample file from the slicer, to test the checker against.
 5. RRF version, expansion board model, and `config.g` when it exists.
-6. Real travel limits, feed limits, axis directions, clamp geometry; which CAD repository?
+6. Real travel limits and feed limits. Axis directions are settled (see `CONTEXT.md`); the CAD is `ADAM_SIM.sc` on the owner's computer.
+7. Calibration station: which parts are missing, which points the tools touch, and how its sensors are read.
+8. Where each axis homes. The simulation assumes X, Y, U, V at 0 and both tools fully retracted.
