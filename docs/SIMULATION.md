@@ -12,11 +12,12 @@ A 3D model of the machine that runs in your browser. It never moves the real mac
 - **View:** click a face of the cube to look from that side, **Angle** for the normal view, **Fit** to bring the whole machine back. **Cut open** removes part of the machine at the plane you set; cut parts are hatched. It changes the picture only, not the collision test.
 - **Commands and examples** explains the G-code commands and has programs to start from.
 - **Clamps** opens or closes all clamps; click a clamp in the model for only that one. The panel sets the sheet, the rear clamp bar, the tools and the electrical box door.
+- **Sheet size:** 430 to 450 mm wide and 400 to 450 mm deep. A sheet wider than 450 mm is centred along X, and the 16 clamps at the left and right disappear from the picture and from the collision test. Other sizes are refused.
 
 ## The sheet takes shape
 The sheet bends where the tools press while a program plays, when you drag the slider, and while following the machine (from the moment you open that view; **Flatten the sheet** starts again). **Sheet** at the top left looks at it from close by, and **Cut open** shows its profile. While it takes shape only the last part of the tool path is drawn; tick **Whole tool path while forming** for all of it.
 
-It is geometry, not physics: a cell pushed by a tip stays there, metal beside the tip slopes down to it, and metal that was not touched is stretched evenly between the formed part and the clamps. Springback, thinning, tearing and forces are not in it, and walls steeper than 75 degrees are drawn less steep. It does not change the collision test. The picture of a file on the Files page is simpler and leaves out the radius of the tip, so its walls can lie a few millimetres off from the simulator's.
+It is geometry, not physics: a cell pushed by a tip stays there, metal beside the tip slopes down to it, and metal that was not touched is stretched evenly between the formed part and the clamps. Springback, thinning, tearing and forces are not in it, and walls steeper than 75 degrees are drawn less steep. It does not change the collision test. A sheet without side clamps is drawn as if it were still held at the left and right edges of the opening; a real one can lift or slide in there. The picture of a file on the Files page is simpler and leaves out the radius of the tip, so its walls can lie a few millimetres off from the simulator's.
 
 ## Coordinates
 Zero is the front-left corner of the 300 x 300 mm forming area, on the clamp plate surface. X/U right, Y/V back and Z/W up are positive. The sheet lies on Z0. Pressing down is negative Z.

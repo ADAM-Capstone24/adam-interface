@@ -1653,6 +1653,7 @@
   "drive": "rotate handle_node by the handle angle and arm_node by the arm angle from the table, both about axis"
  },
  "sheet": {
+  "allowed": {"width_mm": [430, 10000], "depth_mm": [400, 450], "side_clamps_up_to_mm": 450, "source": "owner, 2026-12-30: a sheet wider than side_clamps_up_to_mm is put in with the 8 left and 8 right clamps removed, centred in X. 430: the full foot of the side clamps, measured. 10000 only catches typing mistakes."},
   "in_glb": false,
   "status": "chosen placeholder",
   "size_mm": [

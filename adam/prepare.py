@@ -19,11 +19,12 @@ NEAR = 0.5     # mm the machine may have moved since the check
 MATCH = 0.05   # mm between the Duet's offset and how far a tool sticks out
 CODE = ("check.js", "precise.js", "collide.js", "gcode.js", "sim.js")
 ORDER = "XYZUVW"
+SIZES = json.loads(MODEL.read_text(encoding="utf-8"))["sheet"]["allowed"]   # the page uses the same ones
 
 
 class Sheet(Strict):
-    width: float = Field(450, ge=50, le=450.4)
-    depth: float = Field(450, ge=65, le=482.5)
+    width: float = Field(450, ge=SIZES["width_mm"][0], le=SIZES["width_mm"][1])
+    depth: float = Field(450, ge=SIZES["depth_mm"][0], le=SIZES["depth_mm"][1])
     thickness: float = Field(1.0, ge=0.5, le=1.5)
 
 
@@ -135,4 +136,4 @@ class Preparation:
         return found
 
 
-__all__ = ["CalibrationError", "Preparation", "Result", "Setup"]
+__all__ = ["SIZES", "CalibrationError", "Preparation", "Result", "Setup"]

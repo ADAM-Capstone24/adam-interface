@@ -3,7 +3,6 @@
 import { h } from "./ui.js";
 
 const PHRASE = "PRINT ANYWAY";
-const SHEET = [["width", "Sheet width", 50, 450.4, 1], ["depth", "Sheet depth", 65, 482.5, 1], ["thickness", "Sheet thickness", 0.5, 1.5, 0.1]];
 
 export function createPrint(root, app) {
   const { toast } = app;
@@ -69,7 +68,8 @@ export function createPrint(root, app) {
       return h("label", {}, h("span", {}, label), select);
     };
     fields.replaceChildren(
-      ...SHEET.map(([key, label, low, high, step]) => field(label, basis.sheet[key], low, high, step, "mm", (s, v) => (s.sheet[key] = v))),
+      ...[["width", "Sheet width", ...basis.choices.sheet.width_mm, 1], ["depth", "Sheet depth", ...basis.choices.sheet.depth_mm, 1],
+        ["thickness", "Sheet thickness", 0.5, 1.5, 0.1]].map(([key, label, low, high, step]) => field(label, basis.sheet[key], low, high, step, "mm", (s, v) => (s.sheet[key] = v))),
       ...[["top", "Top tool"], ["bottom", "Bottom tool"]].flatMap(([side, label]) => [
         tip(side, `${label} tip radius`),
         field(`${label} sticks out`, basis.tools[side].stickout, ...basis.choices.stickout, 0.1, "mm", (s, v) => (s.tools[side].stickout = v))]));
@@ -159,7 +159,8 @@ export function createPrint(root, app) {
     confirmed = now;   // another sheet or tool has to be confirmed again
     const tick = (text) => h("label", { className: "check" }, h("input", { type: "checkbox", onchange: enable }), h("span", {}, text));
     ticks.replaceChildren(...[
-      tick(`The sheet is ${s.width} × ${s.depth} mm, ${s.thickness} mm thick, and every clamp is closed`),
+      tick(`The sheet is ${s.width} × ${s.depth} mm, ${s.thickness} mm thick, ${s.width > basis.choices.sheet.side_clamps_up_to_mm
+        ? "centred left to right, with the 8 left and 8 right clamps removed and every other clamp closed" : "and every clamp is closed"}`),
       tick(`The top tool has a ${t.top.tip_radius} mm tip and the bottom tool a ${t.bottom.tip_radius} mm tip`),
       tick("The machine is clear and the E-stop is within reach"),
       warnings.length && h("ul", { className: "issues" }, warnings.map((i) => h("li", {}, i.message))),

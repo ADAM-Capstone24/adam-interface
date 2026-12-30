@@ -65,7 +65,8 @@ export async function createSimulation(root, app) {
   bar.base = bar.object.position.clone();
   const door = { ...kin.box_door, object: node(kin.box_door.node) };
   const clamps = kin.toggle_clamps.clamps.map((c) => ({
-    name: c.name, open: false, axis: new THREE.Vector3(...c.axis), root: node(c.node),
+    name: c.name, open: false, side: Math.abs(c.axis[1]) > 0.5,   // side: at the left or right of the sheet
+    axis: new THREE.Vector3(...c.axis), root: node(c.node),
     arm: node(c.arm_node), handle: node(c.handle_node),
     tips: c.tip_nodes.map(node).map((object) => ({ object, base: object.position.clone() })),
   }));
@@ -92,7 +93,7 @@ export async function createSimulation(root, app) {
     Object.assign(material, { metalness: 0, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     return material;
   };
-  const camera = new THREE.PerspectiveCamera(35, 1, 20, 12000);
+  const camera = new THREE.PerspectiveCamera(35, 1, 20, 16000);
   camera.up.set(0, 0, 1);
   const section = createSection(camera);
   scene.add(section.lines);
@@ -157,9 +158,11 @@ export async function createSimulation(root, app) {
     s.baked = m.clone();
     s.at = [0, 0, 0];
   }
+  /** A sheet wider than the space between the side clamps is put in without them. */
+  const mounted = (group) => clamps.find((c) => c.name === group)?.root.visible ?? true;
   /** Bring the solids up to date with clamps, door, bar, tools and sheet. */
   function settle() {
-    const now = [...shapes];
+    const now = shapes.filter((s) => mounted(s.group));
     for (const t of tools) {
       for (const mesh of t.variants[t.chosen].meshes) {
         mesh.userData.solids ??= solidsOf(mesh.geometry.attributes.position.array, mesh.geometry.index?.array)
@@ -334,9 +337,9 @@ export async function createSimulation(root, app) {
   }
 
   // Solid parts as drawn now, and the simple shapes a click is tested on
-  const drawn = () => [...(setup.detailed && look3d.length ? look3d.filter((p) => p.mesh.isMesh) : parts).map((p) => p.mesh),
+  const drawn = () => [...(setup.detailed && look3d.length ? look3d.filter((p) => p.mesh.isMesh) : parts).filter((p) => mounted(p.group)).map((p) => p.mesh),
     ...tools.flatMap((t) => t.variants[t.chosen].meshes), ...(setup.sheet ? [sheet] : [])];
-  const solids = () => [...parts.map((p) => p.mesh), ...tools.flatMap((t) => t.variants[t.chosen].meshes), ...(setup.sheet ? [sheet] : [])];
+  const solids = () => [...parts.filter((p) => mounted(p.group)).map((p) => p.mesh), ...tools.flatMap((t) => t.variants[t.chosen].meshes), ...(setup.sheet ? [sheet] : [])];
   const first = (ray) => ray.intersectObjects(solids(), false).find((f) => !section.hides(f.point));
   function pointed(e) {
     const r = renderer.domElement.getBoundingClientRect();
@@ -378,7 +381,9 @@ export async function createSimulation(root, app) {
     bar.object.position.copy(bar.base).addScaledVector(new THREE.Vector3(...bar.direction), setup.bar - bar.home);
     door.object.quaternion.setFromAxisAngle(new THREE.Vector3(...door.axis), rad(setup.door - door.home));
     const lift = setup.sheet ? setup.thickness - kin.sheet.thickness_mm.default : 0;
+    const wide = setup.sheet && setup.size[0] > kin.sheet.allowed.side_clamps_up_to_mm;
     for (const c of clamps) {
+      c.root.visible = !(wide && c.side);
       const handle = c.open ? kin.toggle_clamps.open : kin.toggle_clamps.closed;
       c.handle.quaternion.setFromAxisAngle(c.axis, rad(handle));
       c.arm.quaternion.setFromAxisAngle(c.axis, rad(armAngle(handle)));
@@ -417,7 +422,7 @@ export async function createSimulation(root, app) {
     place();
     pose = before;
     scene.updateMatrixWorld(true);
-    boxes = parts.map((p) => {
+    boxes = parts.filter((p) => mounted(p.group)).map((p) => {
       const b = new THREE.Box3().setFromObject(p.mesh, true);
       return { name: p.name, group: p.group, mesh: p.mesh, box: [...b.min.toArray(), ...b.max.toArray()] };
     });
@@ -991,8 +996,9 @@ export async function createSimulation(root, app) {
   app.segments(ui.speeds, ["1×", "5×", "20×"], "1×", (v) => (speed = parseInt(v, 10)));
 
   function clampCount() {
-    const open = clamps.filter((c) => c.open).length;
-    ui.clamps.textContent = !open ? "Clamps: closed" : open === clamps.length ? "Clamps: open" : `Clamps: ${open} of ${clamps.length} open`;
+    const there = clamps.filter((c) => c.root.visible);
+    const open = there.filter((c) => c.open).length;
+    ui.clamps.textContent = !open ? "Clamps: closed" : open === there.length ? "Clamps: open" : `Clamps: ${open} of ${there.length} open`;
     ui.clamps.setAttribute("aria-pressed", String(open > 0));
     ui.clamps.title = open ? "Close all clamps" : "Open all clamps";
     ui.doorState.textContent = setup.door ? "Open" : "Closed";
@@ -1002,21 +1008,23 @@ export async function createSimulation(root, app) {
     ui.barNote.hidden = !setup.sheet || setup.size[1] <= setup.bar;
   }
   const allClamps = (open) => { clamps.forEach((c) => (c.open = open)); arrange(); };
-  ui.clamps.onclick = () => allClamps(!clamps.some((c) => c.open));
+  ui.clamps.onclick = () => allClamps(!clamps.some((c) => c.root.visible && c.open));
   ui.door.onclick = () => { setup.door = setup.door ? 0 : door.limits[1]; arrange(); };
   const [barLow, barHigh] = [Math.ceil(bar.limits[0]), Math.floor(bar.limits[1])];
   const moveBar = (v) => { setup.bar = Math.min(barHigh, Math.max(barLow, Math.round(v))); arrange(); };
   setup.bar = Math.round(setup.bar);
   Object.assign(ui.bar, { min: barLow, max: barHigh, step: 1, oninput: () => moveBar(ui.bar.valueAsNumber) });
   const limitsOf = kin.sheet;
+  const { width_mm: widths, depth_mm: depths, side_clamps_up_to_mm: clamped } = limitsOf.allowed;
   const settings = h("details", { open: true });
   const keepSheet = () => { if (!app.online) keepSetup(); };   // the online page keeps tools only
   const buildSettings = () => settings.replaceChildren(...[h("summary", {}, "Sheet, clamp bar and tools"),
     h("p", { className: "note" }, "Click a clamp in the model to open or close only that one."),
     tick("Sheet mounted", setup.sheet, (v) => (setup.sheet = v)),
     bounded("Sheet thickness (mm)", setup.thickness, limitsOf.thickness_mm.min, limitsOf.thickness_mm.max, 0.1, (v) => { setup.thickness = v; keepSheet(); }),
-    bounded("Sheet width (mm)", setup.size[0], 50, limitsOf.largest_mm[0], 1, (v) => { setup.size[0] = v; keepSheet(); }),
-    bounded("Sheet depth (mm)", setup.size[1], barLow, bar.limits[1], 1, (v) => { setup.size[1] = v; keepSheet(); }),
+    bounded("Sheet width (mm)", setup.size[0], ...widths, 1, (v) => { setup.size[0] = v; keepSheet(); }),
+    bounded("Sheet depth (mm)", setup.size[1], ...depths, 1, (v) => { setup.size[1] = v; keepSheet(); }),
+    h("p", { className: "note" }, `Wider than ${clamped} mm, the left and right clamps come off and the sheet is centred.`),
     h("div", { className: "bar" },
       h("div", {}, h("strong", {}, "Rear clamp bar"), ui.barState),
       h("div", { className: "line" }, h("span", { className: "muted" }, "Front"), ui.bar, h("span", { className: "muted" }, "Back")),

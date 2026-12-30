@@ -22,7 +22,7 @@ from .control import Control, Refused
 from .duet import Duet, DuetError
 from .homing import MAX_CHARS, NAMES, HomingError, HomingStore, Script
 from .library import EXTENSIONS, Library, safe_name
-from .prepare import Preparation, Result, Setup
+from .prepare import SIZES, Preparation, Result, Setup
 from .simulation import Calibration, CalibrationError, CalibrationStore
 from .updates import UpdateError, Updates
 
@@ -420,7 +420,7 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
     async def read_basis():
         """What a collision check has to be made with."""
         return {**basis(), "positions": control().positions(),
-                "choices": {"radii": preparation.radii, "stickout": preparation.stickout}}
+                "choices": {"radii": preparation.radii, "stickout": preparation.stickout, "sheet": SIZES}}
 
     @app.post("/api/setup")
     async def write_setup(body: Setup, me=Operator):
