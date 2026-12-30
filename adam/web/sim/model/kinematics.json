@@ -34,6 +34,12 @@
   "rotate": "box_door, toggle_NN_arm and toggle_NN_handle have their origin on the pivot: set their rotation about the axis given here",
   "extensions": "none"
  },
+ "look": {
+  "file": "machine_look.glb",
+  "triangles": 274564,
+  "meshes": 170,
+  "note": "For drawing only; collisions use machine.glb. It has the same nodes, nesting and pivots, with meshes named <node>_look_N. Calibration station meshes are frame_cal_look_N."
+ },
  "groups": {
   "frame": {
    "node": "frame",

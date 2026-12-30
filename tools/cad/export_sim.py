@@ -2,8 +2,8 @@
 
     python tools/cad/export_sim.py path/to/ADAM_SIM.sc
 
-Writes machine.glb, tool_*.glb and kinematics.json to adam/web/sim/model.
-Needs Python 3.11+ and SolidCraft (solidcraft-cli on the PATH). The CAD file is
+Writes machine.glb, machine_look.glb, tool_*.glb and kinematics.json to
+adam/web/sim/model. Needs Python 3.11+, numpy and SolidCraft (solidcraft-cli on the PATH). The CAD file is
 copied first and never changed. See docs/cad-export.md.
 """
 import argparse
@@ -17,6 +17,11 @@ import sys
 import tempfile
 import tomllib
 from pathlib import Path
+
+try:
+    from look import write_look
+except ModuleNotFoundError:
+    sys.exit("numpy is missing. Install it with:  python -m pip install numpy")
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE.parent.parent / "adam" / "web" / "sim" / "model"
@@ -75,8 +80,9 @@ class Cad:
         self.log.close()
 
 
-def read_cad(path, home):
-    """Moves every joint home, then returns parts, joints and placements."""
+def read_cad(path, home, raw, tolerance):
+    """Moves every joint home, then returns parts, joints and placements, and
+    saves the real shapes in that pose to `raw`."""
     cad = Cad(path)
     try:
         joints = {j["name"]: j for j in cad.command("joint.list", quiet=True)["joints"]}
@@ -92,6 +98,7 @@ def read_cad(path, home):
             fail(f"the CAD has joint problems: {listing['conflicts'] or listing['errors']}")
         components = {c["id"]: c for c in cad.command("component.list", compact=False)["components"]}
         measured = {b["name"]: b for b in cad.tool("measure", summary=True)["bodies"]}
+        cad.command("file.export", path=str(raw), format="glb", chord=tolerance, overwrite=True)
     finally:
         cad.close()
 
@@ -131,6 +138,12 @@ def union(boxes):
     return [min(b[k] for b in boxes) for k in range(3)] + [max(b[k] for b in boxes) for k in range(3, 6)]
 
 
+def fits(rule, p):
+    return (("group" not in rule or rule["group"] == p["group"])
+            and ("match" not in rule or re.match(rule["match"], p["name"]))
+            and ("path" not in rule or re.search(rule["path"], "/".join(p["path"]))))
+
+
 def simplify(parts, rules):
     """Returns {group: {node name: shape}} and a report of automatic choices."""
     named, shapes, report = {}, {}, {"automatic": [], "skipped": []}
@@ -141,11 +154,6 @@ def simplify(parts, rules):
     strange = {p["group"] for p in parts if p["group"] not in known and not re.fullmatch(r"toggle_\d+", p["group"])}
     if strange:
         fail(f"unknown top-level components: {', '.join(sorted(strange))}. Put the parts in an existing group, or add the group to simplify.toml.")
-
-    def fits(rule, p):
-        return (("group" not in rule or rule["group"] == p["group"])
-                and ("match" not in rule or re.match(rule["match"], p["name"]))
-                and ("path" not in rule or re.search(rule["path"], "/".join(p["path"]))))
 
     for p in sorted(parts, key=lambda p: p["box"]):
         group = p["group"]
@@ -358,10 +366,14 @@ def main():
     kin = json.loads((HERE / "kinematics_base.json").read_text(encoding="utf-8"))
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
-        copy = Path(temp) / "cad.sc"
-        shutil.copyfile(args.cad, copy)
-        print("Reading the CAD (about a minute)...", flush=True)
-        parts, joints, components = read_cad(copy, rules["home"])
+        export(args, rules, kin, Path(temp))
+
+
+def export(args, rules, kin, temp):
+    copy = temp / "cad.sc"
+    shutil.copyfile(args.cad, copy)
+    print("Reading the CAD (about a minute)...", flush=True)
+    parts, joints, components = read_cad(copy, rules["home"], temp / "raw.glb", rules["look"]["curve_tolerance"])
     shapes, report = simplify(parts, rules)
 
     # Kinematics: numbers come from the CAD, wording and choices from the base file.
@@ -474,7 +486,21 @@ def main():
     if unknown:
         fail(f"kinematics.json names nodes that are not in machine.glb: {', '.join(sorted(unknown))}")
 
+    def is_station(p):
+        rule = next((r for r in rules["part"] if fits(r, p)), None)
+        return bool(rule) and rule["name"].startswith("frame_cal_")
+
+    try:
+        look = write_look(temp / "raw.glb", glb.json, temp / "machine_look.glb", rules, is_station)
+    except ValueError as error:
+        fail(f"the detailed look could not be made: {error}")
+    kin["look"] = {"file": "machine_look.glb", "triangles": look["triangles"], "meshes": look["meshes"],
+                   "note": "For drawing only; collisions use machine.glb. It has the same nodes, nesting and pivots, "
+                           "with meshes named <node>_look_N. Calibration station meshes are frame_cal_look_N."}
+    kin = {k: kin[k] for k in sorted(kin, key=lambda k: list(kin).index("glb") + 0.5 if k == "look" else list(kin).index(k))}
+
     args.out.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(temp / "machine_look.glb", args.out / "machine_look.glb")
     glb.save(args.out / "machine.glb")
     for tip, t in rules["tool"]["tips"].items():
         tool = Glb("tool")
@@ -489,6 +515,7 @@ def main():
     print(f"  {'toggles':12} {len(clamps):3} clamps, {len(kin['clamp_width']['carries'])} on the sliding bar")
     print(f"Added automatically, no rule yet: {', '.join(report['automatic']) or 'none'}")
     print(f"Skipped as too small: {', '.join(sorted(set(report['skipped']))) or 'none'}")
+    print(f"Detailed look: {look['triangles']} triangles in {look['meshes']} meshes, {look['skipped']} small parts left out")
     for file in sorted(args.out.glob("*.glb")):
         print(f"  {file.name}: {file.stat().st_size / 1024:.0f} KB")
     print(f"Written to {args.out}")

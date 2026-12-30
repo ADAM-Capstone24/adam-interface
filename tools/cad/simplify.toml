@@ -42,6 +42,17 @@ components = ["top_tool", "bottom_tool", "sheet", "top_tool_mount", "bottom_tool
 [automatic]
 min_size = 15
 
+# The detailed look, machine_look.glb. It uses the CAD's own shapes and colours,
+# so these rules only decide what is too small to draw. Calibration station
+# parts are always drawn. The clamps' small link plates are not: they would need
+# a motion of their own.
+[look]
+curve_tolerance = 0.5              # mm; smaller is rounder and heavier
+min_size = 10                      # mm, longest side
+small_parts_path = 'Base-Plate-ASM|Duet'     # circuit boards and box contents
+small_parts_min_size = 20
+skip = 'PRT\d|Nut|M\d|0( \(|$)|OPEN_CASCADE|CONNECTOR_5MM|hole-cap|.*limit_flag'
+
 # Left out on purpose. "match" is tried on the part name, "path" on where it sits.
 [[ignore]]
 match = 'frame_gusset_plate|.*limit_(sensor|flag)|tool_holder_screw|XU_end_block_part_c'

@@ -1,15 +1,16 @@
 # Update the simulation from the CAD
 
-The simulation uses four files in `adam/web/sim/model/`. One command makes all of them from the CAD, so never edit them by hand.
+The simulation uses five files in `adam/web/sim/model/`. One command makes all of them from the CAD, so never edit them by hand.
 
 | File | Contents |
 |---|---|
-| `machine.glb` | The machine as simple solid shapes, without tools or sheet |
+| `machine.glb` | The machine as simple solid shapes, without tools or sheet. Used for collisions |
+| `machine_look.glb` | The machine as it really looks, tidied so it draws fast. Used for drawing only |
 | `tool_r3.glb`, `tool_r5.glb` | The tool rod with the 3 mm or the 5 mm tip in use |
 | `kinematics.json` | What moves what, travel, pivots, zero point, tool mounts, sheet |
 
 ## Each time the CAD changes
-You need Windows with SolidCraft, Python 3.11 or newer, and this repository.
+You need Windows with SolidCraft, Python 3.11 or newer with numpy (`python -m pip install numpy`), and this repository.
 
 1. Edit and **save** `ADAM_SIM.sc` in SolidCraft. The pose does not matter; the script moves everything home in its own copy. Leave `sheet_thickness` at 1 mm.
 2. On a new branch, in the repository folder, run the script with the path to your file:
@@ -19,9 +20,9 @@ python tools/cad/export_sim.py "C:\path\to\ADAM_SIM.sc"
 ```
 
 3. Read what it prints. It lists every part it added without a rule or skipped. If something is wrong it says **STOPPED**, explains why, and writes nothing.
-4. Commit the four files, open a pull request and merge it. Then press **System > Check for updates > Update now** on the Pi.
+4. Commit the five files, open a pull request and merge it. Then press **System > Check for updates > Update now** on the Pi.
 
-The CAD file itself is not stored here. Keep your own backup.
+The CAD file itself is not stored here. Keep your own backup. This repository is public: `machine_look.glb` shows the real shapes of your parts to anyone.
 
 ## Add a part, for example to the calibration station
 1. Put the part **inside the component it moves with**. That is all that decides how it moves:
@@ -40,6 +41,13 @@ The CAD file itself is not stored here. Keep your own backup.
 3. Export. A part without a rule becomes one box of its outer size if it is at least 15 mm long. Elsewhere than the calibration station, smaller parts are skipped.
 
 **Rings, L and U shapes:** one box around them would fill the opening and cause false collisions. Model them as separate bars, or add a rule with `shape = "boxes"` to `tools/cad/simplify.toml`, as `clamp_plate` does.
+
+## The detailed look
+`machine_look.glb` comes from the same run, so both looks always show the same CAD. It has the same nodes, nesting and pivots as `machine.glb`; its meshes are called `<node>_look_1`, `_look_2` and so on, one per colour. Calibration station meshes are `frame_cal_look_N`, so the station can be shifted on its own.
+
+A new part appears in it by itself, in its CAD colour, if it is at least 10 mm long, or 20 mm on circuit boards and in the electrical box. Calibration station parts are always drawn. The rules are under `[look]` in `tools/cad/simplify.toml`. Aim for under 300,000 triangles and 10 MB; if it grows past that, raise `curve_tolerance` or the minimum sizes.
+
+Not drawn: tools and sheet, which the page adds itself, and the clamps' small link plates.
 
 ## Names that must stay the same
 Renaming one of these stops the export, or changes how the part is drawn:
