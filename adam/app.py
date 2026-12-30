@@ -9,17 +9,20 @@ import time
 import zlib
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, durable
+from . import config, durable, finder
+from .camera import Camera
 from .control import Control, Refused
 from .duet import Duet, DuetError
 from .homing import MAX_CHARS, NAMES, HomingError, HomingStore, Script
 from .library import EXTENSIONS, Library, safe_name
+from .prepare import SIZES, Preparation, Result, Setup
 from .simulation import Calibration, CalibrationError, CalibrationStore
 from .updates import UpdateError, Updates
 
@@ -56,8 +59,14 @@ class Home(BaseModel):
     axes: list[str] = []
 
 
+class Address(BaseModel):
+    url: str   # or "simulated"
+    password: str = ""
+
+
 class Start(BaseModel):
     accept_warnings: bool = False
+    accept_collisions: float | None = None   # the time of the check whose collisions are accepted
 
 
 class Answer(BaseModel):
@@ -66,14 +75,19 @@ class Answer(BaseModel):
 
 def create_app(cfg: dict, data: Path, password_hash: str | None = None,
                demo: bool = False, transport=None,
-               app_updates: Updates | None = None) -> FastAPI:
+               app_updates: Updates | None = None, link: finder.Link | None = None,
+               camera: Camera | None = None, sessions: dict | None = None) -> FastAPI:
     data.mkdir(parents=True, exist_ok=True)
-    sessions: dict[str, dict] = {}
+    sessions = {} if sessions is None else sessions   # kept when the Duet is changed
     pages: dict[WebSocket, dict] = {}
     failures: list[float] = []
     updates = app_updates or Updates(data)
     calibration = CalibrationStore(data)
     homing = HomingStore(data)
+    preparation = Preparation(data, calibration, cfg["motion"]["max_feed"])
+    camera = camera or Camera(cfg["camera"])
+    camera_limit = cfg["camera"]["max_viewers"]
+    searching = asyncio.Lock()
     max_viewers = cfg["server"]["max_viewers"]
     max_upload = cfg["server"]["max_upload_mb"] * 1024 * 1024
 
@@ -83,9 +97,22 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         library = Library(data, config.check_rules(cfg))
-        duet = Duet(cfg["duet"]["url"], cfg["duet"]["password"], transport)
+        duet = Duet(cfg["duet"]["url"], cfg["duet"]["password"], transport, board=cfg["duet"].get("id"))
         control = Control(cfg, duet, library, demo)
-        app.state.library, app.state.control = library, control
+        app.state.library, app.state.control, app.state.camera = library, control, camera
+        async def photograph(run_id: int, moment: str):
+            picture = await camera.photo()
+            if picture:
+                library.add_photo(run_id, moment, picture)
+
+        def on_run(run_id: int, moment: str):
+            task = asyncio.create_task(photograph(run_id, moment))
+            library.tasks.add(task)
+            task.add_done_callback(library.tasks.discard)
+
+        library.on_run = on_run
+        library.basis_key = lambda: basis()["key"]
+        control.setup_checks = lambda file: preparation.checks(basis(), file["collision"], control.positions())
         control.is_updating = lambda: updates.running
         library.recheck_outdated()
         poller = asyncio.create_task(control.run(viewers))
@@ -94,6 +121,7 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
         if control.transfer_task:
             control.transfer_task.cancel()
         await asyncio.gather(poller, *filter(None, [control.transfer_task]), return_exceptions=True)
+        await camera.close()
         await duet.close()
         library.close()
 
@@ -106,6 +134,10 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
     @app.exception_handler(DuetError)
     async def duet_error(request, exc):
         return JSONResponse({"detail": str(exc)}, 502)
+
+    @app.exception_handler(finder.LinkError)
+    async def link_error(request, exc):
+        return JSONResponse({"detail": str(exc)}, 400)
 
     @app.exception_handler(UpdateError)
     async def update_error(request, exc):
@@ -148,6 +180,9 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
 
     def library() -> Library:
         return app.state.library
+
+    def basis() -> dict:
+        return preparation.basis(control().values.get("axes"))
 
     # --- session -------------------------------------------------------------
     @app.post("/api/login")
@@ -242,6 +277,40 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
         library().log(name, "Started an update")
         return updates.info()
 
+    # --- which Duet ------------------------------------------------------------
+    @app.get("/api/duet")
+    async def duet_link():
+        """Never includes the password. Without a link the choice is fixed (the demo)."""
+        return {"url": "simulated" if demo else cfg["duet"]["url"], "fixed": link is None}
+
+    @app.post("/api/duet/find")
+    async def duet_find(me=Operator):
+        if searching.locked():
+            raise Refused("A search is already running")
+        async with searching:
+            return await finder.search(cfg["duet"]["url"])
+
+    @app.post("/api/duet")
+    async def duet_choose(body: Address, me=Operator):
+        name = control().require_updatable(me["token"])
+        if link is None:
+            raise Refused("The demo always uses its simulated Duet")
+        if body.url == "simulated":
+            link.write("simulated", "", None)
+        else:
+            url = finder.clean_address(body.url)
+            found = await finder.ask(url, body.password, keep=url == cfg["duet"]["url"])
+            if not found:
+                raise finder.LinkError("No Duet answers at this address")
+            if found["state"] == "password":
+                raise finder.LinkError("Wrong password" if body.password else "This Duet needs its password")
+            if found["state"] == "full":
+                raise finder.LinkError("This Duet has no free connections. Close other pages that use it, then try again")
+            link.write(url, body.password, found["id"])
+        library().log(name, f"Connected the interface to {body.url}")
+        app.state.restart()
+        return {}
+
     # --- 3D model --------------------------------------------------------------
     @app.get("/api/homing")
     async def read_homing():
@@ -316,6 +385,21 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
         # The page adds the check version to the address, so this never goes stale.
         return FileResponse(path, headers={"Cache-Control": "max-age=31536000, immutable"})
 
+    @app.get("/api/files/{file_id}/part")
+    async def part(file_id: str):
+        path = library().part(find(file_id)["id"])
+        if not path.exists():
+            raise HTTPException(404, "This file does not form the sheet")
+        return FileResponse(path, media_type="application/octet-stream",
+                            headers={"Content-Encoding": "gzip", "Cache-Control": "max-age=31536000, immutable"})
+
+    @app.get("/api/runs/{run_id}/{moment}.jpg")
+    async def photo(run_id: int, moment: Literal["start", "end"]):
+        path = library().photo(run_id, moment)
+        if not path.exists():
+            raise HTTPException(404, "No photo")
+        return FileResponse(path, headers={"Cache-Control": "max-age=31536000, immutable"})
+
     @app.get("/api/files/{file_id}/content")
     async def content(file_id: str):
         find(file_id)
@@ -331,9 +415,39 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
         library().log(me["name"], f"Deleted {file['name']}")
         return {}
 
+    # --- before a print --------------------------------------------------------
+    @app.get("/api/basis")
+    async def read_basis():
+        """What a collision check has to be made with."""
+        return {**basis(), "positions": control().positions(),
+                "choices": {"radii": preparation.radii, "stickout": preparation.stickout, "sheet": SIZES}}
+
+    @app.post("/api/setup")
+    async def write_setup(body: Setup, me=Operator):
+        preparation.write(body)
+        s, t = body.sheet, body.tools
+        library().log(me["name"], f"Set up a {s.width:g} x {s.depth:g} x {s.thickness:g} mm sheet, top tool "
+                                  f"{t.top.stickout:g} mm out, bottom tool {t.bottom.stickout:g} mm out")
+        return await read_basis()
+
+    @app.post("/api/files/{file_id}/collisions")
+    async def collisions(file_id: str, body: Result, me=Operator):
+        file = find(file_id)
+        if not file["report"]:
+            raise Refused("The file is still being checked")
+        if body.key != basis()["key"]:
+            raise Refused("The setup changed during the collision check. Check again")
+        library().set_collision(file_id, body.model_dump(), me["name"])
+        library().log(me["name"], f"Checked {file['name']} for collisions: {len(body.hits) or 'none'} found")
+        return find(file_id)
+
+    @app.get("/api/files/{file_id}/ready")
+    async def ready(file_id: str):
+        return control().ready_checks(find(file_id))
+
     @app.post("/api/files/{file_id}/start")
     async def start(file_id: str, body: Start, me=Operator):
-        control().start(me["token"], find(file_id), body.accept_warnings)
+        control().start(me["token"], find(file_id), body.accept_warnings, body.accept_collisions)
         return {}
 
     # --- live updates --------------------------------------------------------
@@ -393,6 +507,35 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
             for r in results:
                 if isinstance(r, Exception) and not isinstance(r, (WebSocketDisconnect, RuntimeError)):
                     raise r
+
+    # --- camera --------------------------------------------------------------
+    @app.websocket("/ws/camera")
+    async def watch(ws: WebSocket):
+        """The page asks for each picture. One that stops asking is dropped, so the
+        camera never keeps running for a lost connection."""
+        await ws.accept()
+        origin = ws.headers.get("origin")
+        if origin and origin.split("://")[-1] != ws.headers.get("host"):
+            return await ws.close(4403)
+        if len(camera.watching) >= camera_limit and not session_of(ws.cookies.get(COOKIE)):
+            return await ws.close(4429)
+        camera.join(ws)
+        seen = 0
+        try:
+            while True:
+                await asyncio.wait_for(ws.receive_text(), 10)
+                seen, picture = await camera.next(seen)
+                await asyncio.wait_for(ws.send_bytes(picture), 10)
+        except RuntimeError as e:
+            try:
+                await ws.send_text(str(e))
+                await ws.close()
+            except RuntimeError:
+                pass   # it was the connection that ended
+        except (WebSocketDisconnect, asyncio.TimeoutError):
+            pass
+        finally:
+            camera.leave(ws)
 
     app.mount("/", StaticFiles(directory=Path(__file__).parent / "web", html=True))
     return app

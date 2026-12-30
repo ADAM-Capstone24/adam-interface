@@ -64,6 +64,18 @@ def test_assumed_modes_are_reported(run):
     assert "absolute positioning assumed" in messages(run("G1 X1 F600\n"))
 
 
+def test_part(run):
+    ring = "G1 X50 Y50 Z-3 F600\nG1 X90\nG1 Y90\nG1 X50\nG1 Y50\n"
+    RULES["axes"]["Z"] = [-80, 80]
+    try:
+        assert run(HEAD + ring)["part"]
+        assert run(HEAD + ring.replace("Z-3", "Z3"))["part"] is None        # above the sheet
+    finally:
+        RULES["axes"]["Z"] = [0, 80]
+    assert run(HEAD + ring)["part"] is None                                 # outside the limits
+    assert run(HEAD + ring.translate(str.maketrans("XYZ", "UVW")).replace("W-3", "W3"))["part"]   # pushed up
+
+
 def test_preview(run):
     assert run(HEAD + "G0 X5 Y5\nG0 X50\n")["preview"] is None              # travel only
     assert run(HEAD + "G0 U5 V5\nG1 U50 F600\n")["preview"]                 # bottom tool only

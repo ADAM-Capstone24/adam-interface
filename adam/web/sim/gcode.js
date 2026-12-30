@@ -73,11 +73,19 @@ export async function expand(text, read, scripts = null, state = { relative: fal
  *  options: numbers (the line number to report for each line), places (where in a called file it came from), limits {X: [start, end]}, park [6 values: start and homing], maxFeed.
  *  rates {X: {speed, acceleration, jerk}} as set on the Duet, in its units; what is missing is not limited.
  *  Returns points (6 values each), times (s), lines (1-based) and issues. */
-export function simulate(text, { limits, park, maxFeed, numbers, places, zero: base = [0, 0, 0, 0, 0, 0], rates = {} }) {
-  const points = [...park];
-  const steps = [{ wait: 0 }];   // for each point: how it is reached, turned into times at the end
+export function simulate(text, options) {
+  const simulator = createSimulator(options);
+  text.split(/\r?\n/).forEach(simulator.line);
+  return simulator.finish();
+}
+
+/** The same, a line at a time. `take()` hands over the points so far and forgets
+ *  them, so that a file of any length can be followed. */
+export function createSimulator({ limits, park, maxFeed, numbers, places, zero: base = [0, 0, 0, 0, 0, 0], rates = {} }) {
+  let points = [...park];
+  let steps = [{ wait: 0 }];   // for each point: how it is reached, turned into times at the end
   const own = LETTERS.map((l) => ({ ...rates[l] }));
-  const lines = [0];
+  let lines = [0];
   const issues = new Map();
   let pos = [...park];     // where the model is
   const zero = [...base];   // where the axis stands when the program says 0; G92 moves it
@@ -140,7 +148,7 @@ export function simulate(text, { limits, park, maxFeed, numbers, places, zero: b
     }
   };
 
-  text.split(/\r?\n/).forEach((raw, index) => {
+  const read = (raw, index) => {
     place = places?.[index] ?? "";
     const line = numbers?.[index] ?? index + 1;
     const code = raw.replace(/"[^"]*"/g, "").replace(/;.*/, "").replace(/\([^)]*\)/g, " ")
@@ -235,10 +243,21 @@ export function simulate(text, { limits, park, maxFeed, numbers, places, zero: b
         if (Math.abs(zero[i] - base[i]) > 0.01) note(`G92-${name}`, line, `This calls ${name} ${args.get(name)}, but the model is at ${name} ${+(pos[i] - base[i]).toFixed(2)}. Later ${name} moves are shown from here`);
       }
     } else note(`G${value}`, line, `G${number} is not simulated`);
-  });
-  const times = schedule(steps);
-  return { points: Float32Array.from(points), times, lines, moves,
-    seconds: times.at(-1), issues: [...issues.values()].sort((a, b) => a.line - b.line) };
+  };
+  const told = () => [...issues.values()].sort((a, b) => a.line - b.line);
+  return {
+    line: read,
+    take() {
+      const taken = { points, lines };
+      points = []; lines = []; steps = [];
+      return taken;
+    },
+    issues: told,
+    finish() {
+      const times = schedule(steps);
+      return { points: Float32Array.from(points), times, lines, moves, seconds: times.at(-1), issues: told() };
+    },
+  };
 }
 
 /** When each point is reached. Like the Duet, it looks ahead: a corner is taken as

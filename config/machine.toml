@@ -25,6 +25,13 @@ port = 8080
 max_viewers = 10
 max_upload_mb = 500
 
+[camera]
+device = "auto"          # the first USB camera, or a path such as "/dev/video0"
+width = 1280             # the camera uses its nearest size and speed
+height = 720
+fps = 15
+max_viewers = 4          # video is the heaviest thing the Pi sends; people who log in are never refused
+
 [motion]
 max_feed = 3000          # mm/min, PLACEHOLDER until the machine is commissioned
 max_jog_step = 50        # mm

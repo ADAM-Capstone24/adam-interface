@@ -7,6 +7,8 @@ After=network-online.target
 [Service]
 User=adam
 Group=adam
+# To read the USB camera
+SupplementaryGroups=video
 WorkingDirectory=/opt/adam-interface
 Environment=ADAM_CONFIG=/etc/adam-interface/local.toml
 Environment=ADAM_DATA=/var/lib/adam-interface

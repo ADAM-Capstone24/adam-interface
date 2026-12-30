@@ -40,6 +40,14 @@ def test_model_files_fit_together():
         assert tool["node"] in names(tool["file"])
 
 
+def test_sheet_sizes_and_the_clamps_a_wide_one_goes_without():
+    side = [c["name"] for c in KIN["toggle_clamps"]["clamps"] if abs(c["axis"][1]) > 0.5]   # as sim.js finds them
+    assert side == [f"toggle_{n:02}" for n in [*range(9, 17), *range(25, 33)]]
+    base = json.loads((SIM.parents[2] / "tools/cad/kinematics_base.json").read_text(encoding="utf-8"))
+    assert base["sheet"]["allowed"] == KIN["sheet"]["allowed"]
+    assert KIN["sheet"]["allowed"]["depth_mm"][0] == KIN["clamp_width"]["limits"][0]   # the bar has to reach the sheet
+
+
 def test_detailed_look_moves_with_the_boxes():
     if "look" not in KIN:
         pytest.skip("this model has no detailed look")

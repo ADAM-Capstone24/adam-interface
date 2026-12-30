@@ -23,6 +23,7 @@ Stated by the project owner on 2026-12-25 (two messages). Assumptions and propos
 ## Machine facts stated on 2026-12-29
 - Tool reach is 300 x 300 x 80 mm. The sheet needs a 50 mm border and some more to clamp, so sheets are 400 mm to about 450 mm. Thickness 0.5 to 1.5 mm. This replaces the 300 x 300 mm sheet size above.
 - The sheet rests on the flat plate the clamps are fixed to. That surface is the zero; thickness only moves the top of the sheet. A sliding extrusion adjusts for sheet size.
+- Stated on 2026-12-30: a sheet may be wider than 450 mm along X, almost without limit. The 8 clamps on the left and the 8 on the right are then taken off and the sheet is centred along X. The work volume stays the same. Front to back (Y) 450 mm is the most, and the smallest is set only by how far the clamp bar slides forward (roughly 200 mm or less). The model must do this by itself from the size, without a button, and sizes that do not fit must be refused with an error.
 - X/U positive is right, Y/V back, Z/W up. The owner left the zero positions to us for now and will change them once the machine is measured.
 - One tool rod per side with two ends, 3 mm and 5 mm radius. It is flipped to change tips, and its height in the holder can be adjusted.
 - The 3D model must work as a digital twin: the owner will measure where each axis really starts, ends and has its zero, and set that in the interface.
@@ -65,8 +66,21 @@ Also requested on 2026-12-29:
 - Machine offsets are changed on the Duet; the simulator must know them
 - The Pi must read the Duet's config file whenever it changes, so that programs tried in the simulator follow its limits, speeds and so on, before anything goes to the machine
 
+Also requested on 2026-12-29:
+- A way to find the Duet on the network and choose it in the interface
+- A camera view of the machine on the Control page of the web version (probably a USB camera, not selected), active only while someone watches
+
+Also requested on 2026-12-29:
+- Mandatory collision checks before prints, for all uploads, with flagged collisions shown in the simulator where they occur
+- Print opens a settings page that reads the machine's values, compares them with the simulation and the G-code, and makes sure everything is ready. Later the machine measures things like sheet thickness and positions before a print and saves them in a file on the Duet, for this check to use
+- The main view of a print file is the 3D model of the sheet being printed. Photos at the start and end of a print are welcome but not necessary, and not if they take too much space or slow things down
+- Every page must line up and look professional, to Apple's standard
+
+Requested on 2026-12-30:
+- In the simulator the sheet metal is pushed as the tool tip moves: approximate geometry, not finite elements, no springback. It should show roughly what to expect while the sheet is formed
+- A print can go ahead despite collisions, but only after the person has seen a warning and acknowledged the risk
+
 Wanted, later:
-- Camera feed (probably USB, not selected), active only while someone watches
 - G-code path visualisation
 - Simulation with a 3D machine model: collisions and paths that should not run
 - File storage and browsing, progress bars, load sensor display, small automations
@@ -78,7 +92,7 @@ Access:
 
 ## HMI (on hold, web interface first)
 - Small touchscreen on the machine, always on, connected to the Pi.
-- Basic functions only: progress, perhaps jogging. No simulation, preview or camera.
+- Very different from the web version: only the controls and what is necessary. No camera, simulator or preview. Confirmed on 2026-12-29: it still has to be built, once the screen is there.
 
 ## Deliverable beyond code
 - Several machines (for example 5), each with its own Pi, must be able to install from the GitHub repository by following clear instructions.

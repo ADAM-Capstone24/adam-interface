@@ -42,6 +42,7 @@ class Control:
         self.values_file = library.folder.parent / "duet.json"
         self.values = self._stored_values()  # limits and offsets last read from the Duet
         self.config_due = 0.0                # when config.g is read next
+        self.setup_checks = lambda file: []  # set by the app: tools and collisions
         self.version = 0
         self._event = asyncio.Event()
         duet.on_reply = lambda text: library.log("Duet", text[:500])
@@ -306,7 +307,36 @@ class Control:
             raise Refused("Wait until the machine is idle")
         return name
 
-    def check_startable(self, file: dict, accept_warnings: bool):
+    def positions(self) -> dict:
+        """Where each axis is, or None while that is not known."""
+        return {a: v.get("machinePosition") if v.get("homed") else None for a, v in self.live_axes().items()}
+
+    def ready_checks(self, file: dict) -> list[dict]:
+        """Everything a print needs, for the page before it. `start` applies the same."""
+        def attempt(name, test, good):
+            try:
+                test()
+            except Refused as e:
+                return {"name": name, "ok": False, "text": str(e)}
+            return {"name": name, "ok": True, "text": good}
+        checks = [attempt("Machine", lambda: self.require_ready(file), "Connected, idle and homed"),
+                  attempt("Travel", lambda: self.require_reach(file), "The file stays inside the travel set on the Duet")]
+        return checks + self.setup_checks(file)
+
+    def check_startable(self, file: dict, accept_warnings: bool, accept_collisions: float | None = None) -> int:
+        """`accept_collisions` names the one collision check whose collisions were
+        accepted, so an acceptance never covers another setup, file or later check.
+        Returns how many were accepted."""
+        self.require_ready(file, accept_warnings)
+        self.require_reach(file)
+        for check in self.setup_checks(file):
+            if not check["ok"]:
+                if check.get("accept") and check["accept"] == accept_collisions:
+                    return len(file["collision"]["hits"])   # always the last check
+                raise Refused(f"{check['name']}: {check['text']}")
+        return 0
+
+    def require_ready(self, file: dict, accept_warnings: bool = True):
         self.require_idle()
         if time.monotonic() < self.jog_end:
             raise Refused("Still moving")
@@ -321,22 +351,27 @@ class Control:
         unhomed = [a for a in self.axes if not live.get(a, {}).get("homed")]
         if unhomed:
             raise Refused(f"Home all axes first ({', '.join(unhomed)})")
-        for a, (low, high) in report["bounds"].items():
+
+    def require_reach(self, file: dict):
+        live = self.live_axes()
+        for a, (low, high) in (file["report"] or {"bounds": {}})["bounds"].items():
             # An active offset shifts the whole file, so compare machine coordinates.
+            if a not in live or live[a].get("machinePosition") is None:
+                raise Refused(f"The position of {a} is not known")
             user = live[a].get("userPosition")
             shift = live[a]["machinePosition"] - user if user is not None else 0
             if low + shift < live[a]["min"] - 1e-3 or high + shift > live[a]["max"] + 1e-3:
                 raise Refused(f"{a} would leave the range set on the Duet")
 
-    def start(self, token: str, file: dict, accept_warnings: bool):
+    def start(self, token: str, file: dict, accept_warnings: bool, accept_collisions: float | None = None):
         name = self.require_holder(token)
-        self.check_startable(file, accept_warnings)
+        self.check_startable(file, accept_warnings, accept_collisions)
         self.transfer = {"id": file["id"], "name": file["name"], "progress": 0}
         self.bump()
         self.transfer_task = asyncio.create_task(
-            self._send_and_start(token, name, file, accept_warnings, self.stops))
+            self._send_and_start(token, name, file, accept_warnings, accept_collisions, self.stops))
 
-    async def _send_and_start(self, token, name, file, accept_warnings, stops):
+    async def _send_and_start(self, token, name, file, accept_warnings, accept_collisions, stops):
         def progress(value):
             if value - self.transfer["progress"] >= 0.01 or value == 1:
                 self.transfer["progress"] = round(value, 3)
@@ -353,14 +388,15 @@ class Control:
                 if self.stops != stops:
                     raise Refused("Stopped during upload")
                 self.require_holder(token)
-                self.check_startable(file, accept_warnings)
+                accepted = self.check_startable(self.library.get(file["id"]) or file, accept_warnings, accept_collisions)
             finally:
                 self.transfer = transfer
             self.hold_until = time.monotonic() + 3
             await self.duet.gcode(f'M32 "{target}"')
-            self.library.start_run(file, target, name)
+            self.library.start_run(file, target, name, accepted)
             self.current_run, self.run_seen = self.library.open_run(), False
-            self.library.log(name, f"Started {file['name']}")
+            self.library.log(name, f"Started {file['name']}" + (
+                f", accepting {accepted} collision{'s' if accepted > 1 else ''} found by the check" if accepted else ""))
         except (Refused, DuetError) as e:
             self.library.log(name, f"{file['name']} was not started: {e}")
         except Exception as e:

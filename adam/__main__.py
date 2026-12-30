@@ -9,6 +9,7 @@ import uvicorn
 
 from . import config, durable
 from .app import create_app, hash_password
+from .finder import Link
 
 DATA = config.DATA
 PASSWORD_FILE = DATA / "operator.hash"
@@ -28,9 +29,15 @@ def set_password(from_stdin: bool):
 
 
 async def serve(args):
+    sessions: dict = {}
+    while await serve_once(args, sessions):   # again after another Duet was chosen
+        pass
+
+
+async def serve_once(args, sessions: dict) -> bool:
     cfg = config.load()
     port = args.port or cfg["server"]["port"]
-    data = DATA
+    data, link = DATA, None
     if args.demo:
         cfg["duet"] = {"url": "simulated", "password": ""}
         data, stored = DATA / "demo", hash_password("demo")
@@ -40,6 +47,8 @@ async def serve(args):
         if not stored:
             print("No operator password yet: view only. Run: python -m adam set-password")
 
+        link = Link(data, cfg["duet"])
+        cfg["duet"] = link.read()
     simulated = cfg["duet"]["url"] == "simulated"
     transport = background = None
     if simulated:
@@ -48,12 +57,22 @@ async def serve(args):
         transport = httpx.ASGITransport(create_fake(machine))
         background = asyncio.create_task(machine.run())
         cfg["duet"]["url"] = "http://simulated"
-    app = create_app(cfg, data, stored, simulated, transport)
+    app = create_app(cfg, data, stored, simulated, transport, link=link, sessions=sessions)
     # --demo has a public password, so it stays on this computer.
     host = "127.0.0.1" if args.demo else "0.0.0.0"
-    await uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning")).serve()
+    # Camera pictures are compressed already; doing it again would only cost time.
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning",
+                                           ws_per_message_deflate=False, timeout_graceful_shutdown=2))
+    again = False
+
+    def restart():
+        nonlocal again
+        again = server.should_exit = True
+    app.state.restart = restart
+    await server.serve()
     if background:
         background.cancel()
+    return again
 
 
 def main():

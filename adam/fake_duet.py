@@ -43,12 +43,14 @@ class FakeMachine:
         self.axes = [dict(a) for a in axes]
         self.password = password
         self.speed = speed
+        self.board_id = "SIM-1"
         self.files: dict[str, bytes] = {f"0:/sys/{n}": t.encode() for n, t in SCRIPTS.items()}
         self.files["0:/sys/config.g"] = config_g(axes).encode()
         self.sent: list[str] = []
         self.reply = ""
         self.reply_seq = 0
         self.keys: set[str] = set()
+        self.visits = 0
         self.reset()
 
     def reset(self):
@@ -212,7 +214,8 @@ class FakeMachine:
             left = running * (size - self.job_pos) / self.job_pos
         depth = max(0.0, -self.pos.get("Z", 0)) / 80   # pressing down is negative Z
         return {
-            "boards": [{"name": "Simulated 6XD", "firmwareVersion": "simulated"}],
+            "network": {"name": "Simulated machine"},
+            "boards": [{"name": "Simulated 6XD", "uniqueId": self.board_id, "firmwareVersion": "simulated"}],
             "job": {
                 "file": {"fileName": self.job, "size": size},
                 "filePosition": self.job_pos,
@@ -258,16 +261,22 @@ def create_fake(machine: FakeMachine) -> FastAPI:
     async def connect(password: str = ""):
         if password != machine.password:
             return {"err": 1}
-        key = str(1000 + len(machine.sent) + len(machine.keys))
+        machine.visits += 1
+        key = str(1000 + machine.visits)
         machine.keys.add(key)
         return {"err": 0, "sessionTimeout": 8000, "sessionKey": key, "boardType": "fake"}
+
+    @app.get("/rr_disconnect")
+    async def disconnect(request: Request):
+        machine.keys.discard(request.headers.get("X-Session-Key"))
+        return {"err": 0}
 
     @app.get("/rr_model")
     async def model(key: str = "", flags: str = ""):
         full = machine.model()
         if key:
             return {"key": key, "flags": flags, "result": full.get(key)}
-        full.pop("boards")
+        full.pop("boards"), full.pop("network")
         full["seqs"] = {k: machine.changes for k in ("boards", "job", "move", "sensors", "state")}
         full["seqs"]["reply"] = machine.reply_seq
         return {"key": key, "flags": flags, "result": full}

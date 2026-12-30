@@ -12,6 +12,12 @@ A 3D model of the machine that runs in your browser. It never moves the real mac
 - **View:** click a face of the cube to look from that side, **Angle** for the normal view, **Fit** to bring the whole machine back. **Cut open** removes part of the machine at the plane you set; cut parts are hatched. It changes the picture only, not the collision test.
 - **Commands and examples** explains the G-code commands and has programs to start from.
 - **Clamps** opens or closes all clamps; click a clamp in the model for only that one. The panel sets the sheet, the rear clamp bar, the tools and the electrical box door.
+- **Sheet size:** 430 to 450 mm wide and 65 to 450 mm deep. The rear clamp bar slides to the depth you enter; the front edge of the sheet stays where it is, so a shorter sheet leaves less room to form towards the back. A sheet wider than 450 mm is centred along X, and the 16 clamps at the left and right disappear from the picture and from the collision test. Other sizes are refused.
+
+## The sheet takes shape
+The sheet bends where the tools press while a program plays, when you drag the slider, and while following the machine (from the moment you open that view; **Flatten the sheet** starts again). **Sheet** at the top left looks at it from close by, and **Cut open** shows its profile. While it takes shape only the last part of the tool path is drawn; tick **Whole tool path while forming** for all of it.
+
+It is geometry, not physics: a cell pushed by a tip stays there, metal beside the tip slopes down to it, and metal that was not touched is stretched evenly between the formed part and the clamps. Springback, thinning, tearing and forces are not in it, and walls steeper than 75 degrees are drawn less steep. It does not change the collision test. A sheet without side clamps is drawn as if it were still held at the left and right edges of the opening; a real one can lift or slide in there. The picture of a file on the Files page is simpler and leaves out the radius of the tip, so its walls can lie a few millimetres off from the simulator's.
 
 ## Coordinates
 Zero is the front-left corner of the 300 x 300 mm forming area, on the clamp plate surface. X/U right, Y/V back and Z/W up are positive. The sheet lies on Z0. Pressing down is negative Z.
@@ -58,7 +64,12 @@ Both gantries and tools against the frame, clamps, sheet edges, electrical box, 
 - Until the detailed model has loaded, simple boxes are used and the page says so.
 - Parts of one gantry that touch over the whole travel, such as a carriage on its rail, are ignored. So are the limit sensors inside a linear stage, because the CAD draws them overlapping with the tab that trips them. Any other contact counts.
 
-It does not cover the sheet being formed, springback, cables, lost steps, the clamp link plates and the thin limit sensor flags. It is separate from the file check, which still does not test collisions.
+It does not cover the sheet being formed, springback, cables, lost steps, the clamp link plates and the thin limit sensor flags. It is separate from the file check.
+
+## Collisions before a print
+A file is checked for collisions right after its upload, by the browser that uploaded it, and again on the page that **Print** opens, from where the tools are then. The clamps count as closed and the bar as pushed against the sheet. **Show** next to a collision opens the simulator at that place. The Pi refuses a print until the check is clear, and asks for a new one when the sheet, a tool, an offset or the start position changes. To print despite collisions, type PRINT ANYWAY in the red box on that page. It counts for that one check only, and the log and history show it.
+
+The sheet and tools on the Simulation page are the same setup, so changing them there makes earlier checks outdated.
 
 ## Set it to match the real machine
 Open **Limits, offsets and calibration**, type what you measured and save. You need to be logged in.

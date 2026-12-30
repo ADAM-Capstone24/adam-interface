@@ -8,9 +8,10 @@ Not covered: contact between the two tools, or with clamps, frame and gantry.
 import math
 import re
 
+from . import part
 from .preview import Preview
 
-VERSION = 2  # raise when the rules change, so stored results are redone
+VERSION = 3  # raise when the rules change, so stored results are redone
 
 WORD = re.compile(r"([A-Z])([-+]?(?:\d+\.?\d*|\.\d+))|(\S)")
 CODE = re.compile(r"([GMT])(-?\d+(?:\.\d+)?)(?![\d.])")
@@ -84,7 +85,7 @@ def check(path: str, rules: dict) -> dict:
     scale = 1.0
     feed = None
     # The picture shows the top tool; the bottom one only if the top never moves.
-    pictures = {"XYZ": Preview(), "UVW": Preview()}
+    pictures = {"XYZ": Preview(-1), "UVW": Preview(1)}
     moves = 0
     seconds = 0.0
     number = 0
@@ -238,7 +239,7 @@ def check(path: str, rules: dict) -> dict:
                 seconds += distance / min(feed, max_feed) * 60
             if kind:   # G0 only travels
                 for (a, b, c), picture in pictures.items():
-                    if (a in target or b in target) and not (a == "U" and pictures["XYZ"].cells):
+                    if a in target or b in target or c in target:
                         x0, y0, z0 = pos.get(a), pos.get(b), pos.get(c)
                         if x0 is None or y0 is None:
                             continue
@@ -253,6 +254,8 @@ def check(path: str, rules: dict) -> dict:
 
     if not moves:
         rep.block("empty", number, "The file contains no moves")
+    # Where both tools press, the top one shapes the sheet and the other supports it.
+    formed = part.shape({**pictures["UVW"].pushed, **pictures["XYZ"].pushed}) if not rep.blocked else None
     issues = sorted(rep.issues.values(), key=lambda i: (i["level"] != "blocked", i["line"]))
     return {
         "result": "blocked" if rep.blocked else "warning" if issues else "pass",
@@ -260,6 +263,7 @@ def check(path: str, rules: dict) -> dict:
         "lines": number,
         "moves": moves,
         "seconds": round(seconds),
-        "preview": pictures["XYZ"].png() or pictures["UVW"].png(),
+        "preview": part.picture(formed) if formed else pictures["XYZ"].picture() or pictures["UVW"].picture(),
+        "part": part.pack(formed) if formed else None,
         "bounds": {a: [round(low[a], 4), round(high[a], 4)] for a in limits if a in low},
     }

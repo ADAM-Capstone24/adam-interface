@@ -194,3 +194,56 @@ test("the Duet's speeds, accelerations and jerk set the timing", () => {
   near(go("G90\nM203 X600\nG1 X100 F3000").seconds, 10 + 0.1);   // set in the program itself
   near(go("G90\nG1 X100 F3000", {}).seconds, 2);
 });
+
+test("a whole file is followed in parts, and the space between the tips is measured along each move", async () => {
+  const { createWalker } = await import("../adam/web/sim/precise.js");
+  const tips = { top: { x: 0, y: 0, z: 3, r: 3 }, bottom: { x: 0, y: 0, z: -3, r: 3 } };
+  const reach = [[0, 0, -20, 0, 0, -20], [100, 100, 20, 100, 100, 20]];
+  const walker = createWalker([], (pose) => [...pose], tips, reach);
+  walker.feed(Float64Array.of(0, 50, 5, 50, 50, 0), [1]);
+  walker.feed(Float64Array.of(100, 50, 5, 50, 50, 0), [2]);   // passes over the bottom tip half way
+  assert.ok(Math.abs(walker.gap.mm - 5) < 1e-6);
+  assert.equal(walker.gap.line, 2);
+  assert.throws(() => walker.feed(Float64Array.of(200, 50, 5, 50, 50, 0), [3]), /Line 3/);
+});
+
+const { createForming } = await load("form.js");
+const top = (x, y, z) => [[x, y, z, 5], [x, y, -100, 5]];
+/** A cone of rings, `deep` mm deep, with walls of 45 degrees. */
+function formCone(sheet, deep) {
+  let last = top(80, 0, 0);
+  for (let d = 0.5; d <= deep; d += 0.5) {
+    for (let a = 0; a <= 120; a++) {
+      const next = top((80 - d) * Math.cos(a * Math.PI / 60), (80 - d) * Math.sin(a * Math.PI / 60), -d);
+      sheet.move(last, next);
+      last = next;
+    }
+  }
+  while (!sheet.settle(20));
+}
+const height = (s, x, y) => s.z[Math.round((y - s.low[1]) / s.dy) * s.nx + Math.round((x - s.low[0]) / s.dx)];
+
+test("the sheet takes the shape of a cone and keeps it", () => {
+  const sheet = createForming([-200, -200], [200, 200], 0);
+  formCone(sheet, 40);
+  // The wall touches every ball: 5 mm from the line their centres are on
+  const wall = (r) => -(80 - r) + 5 - 5 * Math.SQRT2;
+  for (const r of [50, 60, 70]) assert.ok(Math.abs(height(sheet, r, 0) - wall(r)) < 0.5, `at ${r}: ${height(sheet, r, 0)}`);
+  assert.ok(Math.abs(height(sheet, 0, 0) + 40) < 0.8);        // the middle goes down with the last ring
+  assert.ok(height(sheet, 130, 0) > -2.5);                    // outside it stays nearly flat
+  const before = height(sheet, 0, 0);
+  sheet.move(top(0, 0, 20), top(50, 0, 20));                  // tools in the air change nothing
+  assert.equal(height(sheet, 0, 0), before);
+});
+
+test("the bottom tool pushes the sheet up, and a kept shape comes back", () => {
+  const sheet = createForming([0, 0], [100, 100], 1);
+  sheet.press([[50, 50, 60, 3], [50, 50, 4, 3]]);
+  while (!sheet.settle(20));
+  assert.ok(Math.abs(height(sheet, 50, 50) - 4) < 0.01);
+  assert.ok(height(sheet, 70, 50) > 0 && height(sheet, 70, 50) < 4);
+  const kept = sheet.save();
+  sheet.press(top(30, 30, -8));
+  sheet.load(kept);
+  assert.ok(Math.abs(height(sheet, 50, 50) - 4) < 0.01 && height(sheet, 30, 30) > 0);
+});

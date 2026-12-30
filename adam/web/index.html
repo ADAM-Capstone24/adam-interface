@@ -10,35 +10,44 @@
 </head>
 <body>
 <header>
-  <div class="brand" id="name">ADAM</div>
-  <nav>
-    <a href="#/control">Control</a>
-    <a href="#/files">Files</a>
-    <a href="#/history">History</a>
-    <a href="#/simulation">Simulation</a>
-    <a href="#/log">Log</a>
-    <a href="#/system">System</a>
-  </nav>
-  <div class="status" id="status" role="status">Connecting</div>
-  <div class="spacer"></div>
-  <span class="muted" id="viewers"></span>
-  <button id="theme" class="icon"></button>
-  <div id="session" class="row"></div>
-  <button id="stop" title="Software stop. In an emergency use the physical E-stop.">Stop</button>
+  <div class="wide">
+    <div class="brand" id="name">ADAM</div>
+    <nav>
+      <a href="#/control">Control</a>
+      <a href="#/files">Files</a>
+      <a href="#/history">History</a>
+      <a href="#/simulation">Simulation</a>
+      <a href="#/log">Log</a>
+      <a href="#/system">System</a>
+    </nav>
+    <div class="status" id="status" role="status">Connecting</div>
+    <div class="spacer"></div>
+    <div id="more">
+      <span class="muted" id="viewers"></span>
+      <div id="session" class="row"></div>
+      <button id="theme" class="icon"></button>
+    </div>
+    <button id="menu" class="icon" aria-label="Account and display" aria-expanded="false">⋯</button>
+    <button id="stop" title="Software stop. In an emergency use the physical E-stop.">Stop</button>
+  </div>
 </header>
 <div id="banner" hidden></div>
 <section id="job" hidden></section>
 
 <main>
   <section id="control">
-    <div class="toolbar">
+    <div class="camera" id="camera"></div>
+    <div class="controls">
+    <div class="card toolbar">
       <div class="field"><span>Step (mm)</span><div class="segments" id="steps"></div></div>
       <div class="field"><span>Speed (mm/min)</span><div class="segments" id="feeds"></div></div>
       <div class="spacer"></div>
+      <button id="show-camera" hidden>Show camera</button>
       <button id="home-all">Home all</button>
     </div>
     <div class="sides" id="sides"></div>
-    <div class="card">
+    </div>
+    <div class="card sensing">
       <h2>Sensors</h2>
       <div class="sensors" id="sensors"></div>
     </div>
@@ -50,7 +59,7 @@
         <label class="drop" id="drop">
           <input type="file" id="file" accept=".gcode,.g,.nc,.gc">
           <strong id="drop-title">Choose or drop a G-code file</strong>
-          <span class="muted" id="drop-note">It is checked automatically after upload</span>
+          <span class="muted" id="drop-note">Limits and collisions are checked after upload</span>
         </label>
         <input type="search" id="search" placeholder="Search files" aria-label="Search files">
         <div id="file-list" class="gallery"></div>
@@ -59,20 +68,26 @@
     </div>
   </section>
 
+  <section id="print" hidden></section>
+
   <section id="history" hidden>
-    <div class="card"><div id="run-list"></div></div>
+    <div class="card"><h2>Prints</h2><div id="run-list"></div></div>
   </section>
 
   <section id="simulation" hidden></section>
 
   <section id="log" hidden>
-    <div class="card"><div id="log-list"></div></div>
+    <div class="card"><h2>What was done</h2><div id="log-list"></div></div>
   </section>
 
   <section id="system" hidden>
-    <div class="card narrow">
+    <div class="card">
       <h2>Software</h2>
       <div id="update"></div>
+    </div>
+    <div class="card">
+      <h2>Duet</h2>
+      <div id="duet"></div>
     </div>
   </section>
 </main>
