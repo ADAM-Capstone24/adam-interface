@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -283,6 +283,15 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
             raise HTTPException(404, "File not found")
         return file
 
+    @app.get("/api/files/{file_id}/preview.png")
+    async def preview(file_id: str):
+        find(file_id)
+        path = library().preview(file_id)
+        if not path.exists():
+            raise HTTPException(404, "No preview")
+        # The page adds the check version to the address, so this never goes stale.
+        return FileResponse(path, headers={"Cache-Control": "max-age=31536000, immutable"})
+
     @app.delete("/api/files/{file_id}")
     async def delete(file_id: str, me=Operator):
         file = find(file_id)
@@ -332,7 +341,7 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
                 if log:
                     log_seen = log[-1]["id"]
                     await ws.send_text(json.dumps({"type": "log", "entries": log}))
-                files = json.dumps({"type": "files", "files": library().all()})
+                files = json.dumps({"type": "files", "files": library().all(), "runs": library().recent_runs()})
                 if files != files_seen:
                     files_seen = files
                     await ws.send_text(files)

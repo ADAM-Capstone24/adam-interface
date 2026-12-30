@@ -44,6 +44,9 @@ class Library:
             CREATE TABLE IF NOT EXISTS files (
                 id TEXT PRIMARY KEY, name TEXT, size INTEGER, crc32 TEXT,
                 uploaded REAL, uploader TEXT, rules_id TEXT, report TEXT);
+            CREATE TABLE IF NOT EXISTS runs (
+                id INTEGER PRIMARY KEY, file_id TEXT, name TEXT, target TEXT, who TEXT,
+                started REAL, ended REAL, result TEXT);
             CREATE TABLE IF NOT EXISTS log (
                 id INTEGER PRIMARY KEY, time REAL, who TEXT, action TEXT);
         """)
@@ -60,9 +63,16 @@ class Library:
     def path(self, file_id: str) -> Path:
         return self.folder / f"{file_id}.gcode"
 
+    def preview(self, file_id: str) -> Path:
+        return self.folder / f"{file_id}.png"
+
     def _public(self, row) -> dict:
         current = row["rules_id"] == self.rules_id
+        runs = self.db.execute("SELECT COUNT(*), MAX(started) FROM runs WHERE file_id = ?",
+                               (row["id"],)).fetchone()
         return {
+            "runs": runs[0], "last_run": runs[1],
+            "preview": f"{self.rules_id}" if current and self.preview(row["id"]).exists() else None,
             "id": row["id"], "name": row["name"], "size": row["size"],
             "crc32": row["crc32"], "uploaded": row["uploaded"], "uploader": row["uploader"],
             "report": json.loads(row["report"]) if row["report"] and current else None,
@@ -91,6 +101,7 @@ class Library:
         with self.db:
             self.db.execute("DELETE FROM files WHERE id = ?", (file_id,))
         self.path(file_id).unlink(missing_ok=True)
+        self.preview(file_id).unlink(missing_ok=True)
 
     def recheck_outdated(self):
         for row in self.db.execute(
@@ -110,10 +121,40 @@ class Library:
             report = {"result": "blocked", "lines": 0, "moves": 0, "seconds": 0, "bounds": {},
                       "issues": [{"level": "blocked", "line": 0, "count": 1,
                                   "message": f"The check itself failed ({type(e).__name__})"}]}
+        picture = report.pop("preview", None)
+        if not self.path(file_id).exists():
+            return   # deleted while it was being checked
+        if picture:
+            self.preview(file_id).write_bytes(picture)
+        else:
+            self.preview(file_id).unlink(missing_ok=True)
         with self.db:
             self.db.execute("UPDATE files SET report = ?, rules_id = ? WHERE id = ?",
                             (json.dumps(report), self.rules_id, file_id))
         self.on_change()
+
+    # --- print history -------------------------------------------------------
+    def start_run(self, file: dict, target: str, who: str):
+        with self.db:
+            self.db.execute("UPDATE runs SET ended = ?, result = 'unknown' WHERE ended IS NULL", (time.time(),))
+            self.db.execute("INSERT INTO runs (file_id, name, target, who, started) VALUES (?,?,?,?,?)",
+                            (file["id"], file["name"], target, who, time.time()))
+        self.on_change()
+
+    def open_run(self) -> dict | None:
+        row = self.db.execute("SELECT * FROM runs WHERE ended IS NULL ORDER BY id DESC LIMIT 1").fetchone()
+        return dict(row) if row else None
+
+    def end_run(self, run_id: int, result: str):
+        with self.db:
+            self.db.execute("UPDATE runs SET ended = ?, result = ? WHERE id = ?",
+                            (time.time(), result, run_id))
+        self.on_change()
+
+    def recent_runs(self, limit: int = 200) -> list[dict]:
+        return [dict(r) for r in self.db.execute(
+            "SELECT id, file_id, name, who, started, ended, result FROM runs ORDER BY id DESC LIMIT ?",
+            (limit,))]
 
     def log(self, who: str, action: str):
         with self.db:

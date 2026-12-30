@@ -12,6 +12,7 @@ Stated by the project owner on 2026-12-25 (two messages). Assumptions and propos
 | Up / down, presses the sheet | Z | W | 1 |
 
 - Controller: Duet 3 6XD mainboard plus 2 expansion boards (extra motors, limit switches, sensors), RepRapFirmware 3.
+- What carries what: the X beam moves only in Y; the Z beam rides on it and so moves in Y and X; the tool rides on the Z beam and so moves in Y, X and Z. The bottom is the same with V, U and W.
 - Every axis can move independently; top and bottom are not mechanically linked.
 - Hardwired physical E-stop. What it cuts has not been stated.
 - Sensing uses the team's own PCB: 2 inductive analog sensors for position, and 1 load cell, described as measuring top and bottom Z heights. No thermistors.
@@ -42,6 +43,11 @@ The web interface is to be built between 2026-12-25 and about 2027-01-08. It sho
 Priority now:
 - Jog the machine
 - Upload G-code, check it, send it to the Duet, start it from the interface
+
+Requested on 2026-12-27:
+- A gallery of all uploaded files, to print again, with a history
+- Several tool tips of different sizes, each with its own zero, that can be added in the interface; the gantries do not change
+- A simulator built from Onshape CAD, exported as a single GLB file with one global origin, used three ways: collision check of a whole file before printing; following the machine live while printing (web page, perhaps the HMI); and a separate Sandbox tab for writing and testing G-code, which also serves as a digital twin before the machine exists
 
 Wanted, later:
 - Camera feed (probably USB, not selected), active only while someone watches
