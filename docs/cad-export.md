@@ -59,7 +59,7 @@ Renaming one of these stops the export, or changes how the part is drawn:
 | Explanations, sheet range, arm angle table, collision notes | `tools/cad/kinematics_base.json` |
 | Measured travel and zero of a real machine | That machine's own settings, **not** these files |
 
-Two shapes are described in `simplify.toml` rather than read from the CAD: the clamp plate's bars, and the simplified toggle clamp. If you change those parts in the CAD, change them there too. The text in `limits_source` is also written by hand.
+Some shapes are written out in `simplify.toml` rather than read from the CAD: the clamp plate's bars, the simplified toggle clamp, and the gantry brackets, V carriages and W motor block that other parts pass closely. If you change those parts in the CAD, change them there too. The text in `limits_source` is also written by hand.
 
 ## Conventions
 - Points and directions are in mm: X right, Y back, Z up, seen from the front of the machine.

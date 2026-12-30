@@ -142,11 +142,15 @@
    "nodes": [
     "top_y_back_plate_L",
     "top_y_back_plate_R",
-    "top_y_bracket_L",
-    "top_y_bracket_R",
+    "top_y_bracket_L_plate",
+    "top_y_bracket_L_rib",
+    "top_y_bracket_R_plate",
+    "top_y_bracket_R_rib",
     "top_y_carriage_L",
     "top_y_carriage_R",
     "top_y_linear_motor",
+    "top_y_linear_motor_end_L",
+    "top_y_linear_motor_end_R",
     "top_y_motor"
    ]
   },
@@ -158,7 +162,10 @@
    "nodes": [
     "top_x_carriage",
     "top_x_linear_motor",
+    "top_x_linear_motor_end",
     "top_x_motor",
+    "top_x_motor_block",
+    "top_x_motor_bracket",
     "top_x_mounting_plate"
    ]
   },
@@ -183,11 +190,15 @@
    "nodes": [
     "bottom_v_back_plate_L",
     "bottom_v_back_plate_R",
-    "bottom_v_bracket_L",
-    "bottom_v_bracket_R",
+    "bottom_v_bracket_L_plate",
+    "bottom_v_bracket_L_rib",
+    "bottom_v_bracket_R_plate",
+    "bottom_v_bracket_R_rib",
     "bottom_v_carriage_L",
     "bottom_v_carriage_R",
     "bottom_v_linear_motor",
+    "bottom_v_linear_motor_end_L",
+    "bottom_v_linear_motor_end_R",
     "bottom_v_motor"
    ]
   },
@@ -199,7 +210,11 @@
    "nodes": [
     "bottom_u_carriage",
     "bottom_u_linear_motor",
+    "bottom_u_linear_motor_end",
     "bottom_u_motor",
+    "bottom_u_motor_block_front",
+    "bottom_u_motor_block_rear",
+    "bottom_u_motor_bracket",
     "bottom_u_mounting_plate"
    ]
   },
@@ -1573,24 +1588,8 @@
   "add_more": "add an entry with a new file, tip radius and length"
  },
  "collision": {
-  "note": "adjacent parts that slide on each other always touch as boxes; ignore these pairs",
+  "note": "Neighbouring axes are to be tested against each other. Their boxes stay clear over the whole travel, apart from carriages resting on their rails (contact under 0.5 mm). Only a tool and the holder it sits in always overlap; ignore those pairs.",
   "ignore_group_pairs": [
-   [
-    "top_x",
-    "top_y"
-   ],
-   [
-    "top_z",
-    "top_x"
-   ],
-   [
-    "bottom_u",
-    "bottom_v"
-   ],
-   [
-    "bottom_w",
-    "bottom_u"
-   ],
    [
     "tool on tool_mount_top",
     "top_z"
