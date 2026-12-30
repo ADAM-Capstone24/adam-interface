@@ -6,18 +6,24 @@ export const LETTERS = ["X", "Y", "Z", "U", "V", "W"];
 const WORD = /([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))|(\S)/g;
 // Problems that mean the line did nothing at all
 const SKIPPED = new Set(["syntax", "arc", "arc-end"]);
-const QUIET_M = new Set([0, 1, 2, 3, 4, 5, 17, 18, 73, 82, 83, 84, 117, 118, 400]);
+const QUIET_M = new Set([0, 1, 2, 3, 4, 5, 17, 18, 73, 82, 83, 84, 117, 118, 400,
+  201, 203, 204, 205, 566, 569, 906, 913, 915]);   // the second row sets up motors, as homing scripts do
 
 /** Copies in every file called with M98, as the Duet would run it: positioning
  *  mode, units and feed rate go back to what they were when the file ends.
  *  `read(name)` gives a file's text, or null when there is none.
- *  Returns the lines, the number each had in the original, and any problems. */
-export async function expand(text, read, state = { relative: false, inches: false, feed: null }, trail = []) {
-  const out = { text: [], lines: [], problems: [] };
+ *  `scripts` maps homing script names to their text. With it, G28 runs homeall.g
+ *  and G28 X runs homex.g, and M98 finds them too; without it G28 stays as it is.
+ *  Returns the lines, the number each had in the original, where in a called file
+ *  each came from, and any problems. */
+export async function expand(text, read, scripts = null, state = { relative: false, inches: false, feed: null }, trail = []) {
+  const out = { text: [], lines: [], places: [], problems: [] };
   const all = text.split(/\r?\n/);
   for (let i = 0; i < all.length; i++) {
+    const fail = (message) => out.problems.push({ line: i + 1, message });
     const call = /^\s*(?:N\d+\s*)?M98(?!\d)\s*(.*)$/i.exec(all[i]);
-    if (!call) {
+    const home = scripts && /^\s*(?:N\d+\s*)?G28(?![\d.])([^;(]*)/i.exec(all[i]);
+    if (!call && !home) {
       const code = all[i].replace(/;.*/, "").replace(/\([^)]*\)/g, "").trim().toUpperCase();
       if (/^G9[01](?!\d)/.test(code)) state.relative = code[2] === "1";
       if (/^G2[01](?!\d)/.test(code)) state.inches = code[2] === "0";
@@ -25,45 +31,64 @@ export async function expand(text, read, state = { relative: false, inches: fals
       if (feed) state.feed = feed[1];
       out.text.push(all[i]);
       out.lines.push(i + 1);
+      out.places.push("");
+      continue;
+    }
+    if (home) {
+      const named = LETTERS.filter((l) => home[1].toUpperCase().includes(l));
+      const all6 = !named.length || named.length === LETTERS.length;
+      for (const name of all6 ? ["homeall.g"] : named.map((l) => `home${l.toLowerCase()}.g`)) await include(name, fail, i);
       continue;
     }
     const name = /P\s*"([^"]+)"/i.exec(call[1])?.[1] ?? /P\s*([^\s;"]+)/i.exec(call[1])?.[1];
-    const fail = (message) => out.problems.push({ line: i + 1, message });
     if (!name) { fail('M98 needs a file name, for example M98 P"part.gcode"'); continue; }
-    const key = name.toLowerCase();
-    if (trail.includes(key)) { fail(`${name} calls itself, so it was skipped`); continue; }
-    if (trail.length >= 5) { fail(`${name} was skipped: files call each other too deeply`); continue; }
-    const content = await read(name);
-    if (content === null) { fail(`There is no file called ${name} in Files`); continue; }
+    await include(name, fail, i);
+  }
+  return out;
+
+  async function include(name, fail, i) {
+    const key = name.toLowerCase().replace(/^.*\//, "");
+    if (trail.includes(key)) return fail(`${name} calls itself, so it was skipped`);
+    if (trail.length >= 5) return fail(`${name} was skipped: files call each other too deeply`);
+    const content = scripts?.get(key) ?? await read(name);
+    if (content === null) return fail(`There is no file called ${name} in Files`);
     const before = { ...state };
-    const inside = await expand(content, read, state, [...trail, key]);
+    const inside = await expand(content, read, scripts, state, [...trail, key]);
     Object.assign(state, before);
     const lines = [`; Start of ${name}`, ...inside.text, `; End of ${name}`,
       before.inches ? "G20" : "G21", before.relative ? "G91" : "G90", ...(before.feed ? [`G1 F${before.feed}`] : [])];
-    for (const line of lines) { out.text.push(line); out.lines.push(i + 1); }
+    lines.forEach((line, k) => {
+      const n = inside.lines[k - 1];   // the first line is the "Start of" comment
+      out.text.push(line);
+      out.lines.push(i + 1);
+      out.places.push(n ? inside.places[k - 1] || `${name}, line ${n}` : "");
+    });
     for (const p of inside.problems) fail(`${name}, line ${p.line}: ${p.message}`);
   }
-  return out;
 }
 
-/** options: numbers (the line number to report for each line), limits {X: [start, end]}, park [6 values: start and homing], maxFeed.
+/** options: numbers (the line number to report for each line), places (where in a called file it came from), limits {X: [start, end]}, park [6 values: start and homing], maxFeed.
  *  Returns points (6 values each), times (s), lines (1-based) and issues. */
-export function simulate(text, { limits, park, maxFeed, numbers }) {
+export function simulate(text, { limits, park, maxFeed, numbers, places }) {
   const points = [...park];
   const times = [0];
   const lines = [0];
   const issues = new Map();
-  let pos = [...park];
+  let pos = [...park];     // where the model is
+  const zero = [0, 0, 0, 0, 0, 0];   // where each axis reads 0, moved by G92
+  let place = "";
   let relative = false;
   let scale = 1;
   let feed = null;
   let time = 0;
   let moves = 0;
 
-  const note = (key, line, message) => {
+  const note = (key, line, text) => {
+    const message = place ? `${place}: ${text}` : text;
+    if (place) key += `@${place}`;
     const known = issues.get(key);
     if (known) { known.count++; known.last = line; known.message = message; }
-    else if (issues.size < 50) issues.set(key, { line, last: line, message, count: 1, skipped: SKIPPED.has(key) });
+    else if (issues.size < 50) issues.set(key, { line, last: line, message, count: 1, skipped: SKIPPED.has(key.split("@")[0]) });
   };
   const go = (target, line) => {
     const next = target.map((v, i) => {
@@ -84,7 +109,24 @@ export function simulate(text, { limits, park, maxFeed, numbers }) {
     pos = next;
   };
 
+  /** G1 H1: each axis stops at its own endstop, taken to be the end of its travel. */
+  const seek = (target, line) => {
+    const from = [...pos];
+    const share = from.map((v, i) => {   // the part of the move done when the axis stops
+      const [low, high] = limits[LETTERS[i]];
+      const end = target[i] < v ? low : high;
+      const part = target[i] === v ? 1 : (end - v) / (target[i] - v);
+      if (target[i] !== v && part > 1) note(`stop-${LETTERS[i]}`, line, `${LETTERS[i]} does not reach its endstop with this move`);
+      else if (target[i] !== v) zero[i] = 0;
+      return Math.min(1, Math.max(0, part));
+    });
+    for (const part of [...new Set(share)].sort((a, b) => a - b)) {
+      go(from.map((v, i) => v + (target[i] - v) * Math.min(part, share[i])), line);
+    }
+  };
+
   text.split(/\r?\n/).forEach((raw, index) => {
+    place = places?.[index] ?? "";
     const line = numbers?.[index] ?? index + 1;
     const code = raw.replace(/"[^"]*"/g, "").replace(/;.*/, "").replace(/\([^)]*\)/g, " ")
       .replace(/^\s*N\d+\s*/i, "").replace(/\*\d+\s*$/, "").trim().toUpperCase();
@@ -128,10 +170,10 @@ export function simulate(text, { limits, park, maxFeed, numbers }) {
       }
       const target = pos.map((v, i) => {
         if (!args.has(LETTERS[i])) return v;
-        return args.get(LETTERS[i]) * scale + (relative ? v : 0);
+        return args.get(LETTERS[i]) * scale + (relative ? v : zero[i]);
       });
       for (const name of args.keys()) {
-        if (!LETTERS.includes(name) && name !== "F" && !(value > 1 && "IJ".includes(name))) {
+        if (!LETTERS.includes(name) && name !== "F" && name !== "H" && !(value > 1 && "IJ".includes(name))) {
           note(`word-${name}`, line, `${name} is not simulated on G${value}`);
         }
       }
@@ -139,7 +181,9 @@ export function simulate(text, { limits, park, maxFeed, numbers }) {
       moves++;
       if (feed === null) note("feed", line, "No feed rate (F) yet, so 1000 mm/min is assumed");
       else if (feed > maxFeed) note("feed-high", line, `F is above the ${maxFeed} mm/min limit, so the limit is used`);
-      if (value < 2) return go(target, line);
+      const homing = args.get("H") ?? 0;
+      if (homing > 2) note(`H${homing}`, line, `H${homing} is not simulated, so this is shown as a normal move`);
+      if (value < 2) return homing === 1 ? seek(target, line) : go(target, line);
 
       const [i, j] = [(args.get("I") ?? 0) * scale, (args.get("J") ?? 0) * scale];
       const radius = Math.hypot(i, j);
@@ -165,6 +209,12 @@ export function simulate(text, { limits, park, maxFeed, numbers }) {
           at[1] = centre[1] + radius * Math.sin(angle);
         }
         go(at, line);
+      }
+    } else if (value === 92) {
+      for (const [i, name] of LETTERS.entries()) {
+        if (!args.has(name)) continue;
+        zero[i] = pos[i] - args.get(name) * scale;
+        if (Math.abs(zero[i]) > 0.01) note(`G92-${name}`, line, `This calls ${name} ${args.get(name)}, but the model is at ${name} ${+pos[i].toFixed(2)}. Later ${name} moves are shown from here`);
       }
     } else note(`G${value}`, line, `G${number} is not simulated`);
   });

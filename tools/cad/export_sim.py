@@ -494,9 +494,10 @@ def export(args, rules, kin, temp):
         look = write_look(temp / "raw.glb", glb.json, temp / "machine_look.glb", rules, is_station)
     except ValueError as error:
         fail(f"the detailed look could not be made: {error}")
-    kin["look"] = {"file": "machine_look.glb", "triangles": look["triangles"], "meshes": look["meshes"],
+    kin["look"] = {"file": "machine_look.glb", "triangles": look["triangles"], "lines": look["lines"], "meshes": look["meshes"],
                    "note": "For drawing only; collisions use machine.glb. It has the same nodes, nesting and pivots, "
-                           "with meshes named <node>_look_N. Calibration station meshes are frame_cal_look_N."}
+                           "with meshes named <node>_look_N and outlines named <node>_look_lines. "
+                           "Calibration station meshes are frame_cal_look_N and frame_cal_look_lines."}
     kin = {k: kin[k] for k in sorted(kin, key=lambda k: list(kin).index("glb") + 0.5 if k == "look" else list(kin).index(k))}
 
     args.out.mkdir(parents=True, exist_ok=True)
@@ -515,7 +516,10 @@ def export(args, rules, kin, temp):
     print(f"  {'toggles':12} {len(clamps):3} clamps, {len(kin['clamp_width']['carries'])} on the sliding bar")
     print(f"Added automatically, no rule yet: {', '.join(report['automatic']) or 'none'}")
     print(f"Skipped as too small: {', '.join(sorted(set(report['skipped']))) or 'none'}")
-    print(f"Detailed look: {look['triangles']} triangles in {look['meshes']} meshes, {look['skipped']} small parts left out")
+    print(f"Detailed look: {look['triangles']} triangles and {look['lines']} lines in {look['meshes']} meshes, {look['skipped']} small parts left out")
+    print(f"Real shapes used for {look['real']} parts that are filled or simplified in the CAD")
+    for name in look["changed"]:
+        print(f"  {name} was changed in the CAD, so it is drawn as it is there")
     for file in sorted(args.out.glob("*.glb")):
         print(f"  {file.name}: {file.stat().st_size / 1024:.0f} KB")
     print(f"Written to {args.out}")

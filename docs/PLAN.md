@@ -24,7 +24,9 @@ HMI touchscreen ---/                          |                                 
 | 9 | Machine dimensions, limits and axis map live in one config file | Usable by jogging, validation and simulation alike |
 | 10 | A fake Duet server is part of the repo | Development and tests without the machine |
 | 11 | Simplified CAD files live in the repository and are made by one script; what was measured on a machine lives on its Pi | A CAD update reaches every Pi through the normal update and cannot overwrite a machine's calibration |
-| 12 | The simulation draws a tidied detailed model and tests collisions on simple boxes | Detail costs little on the viewer's device (measured on one PC, not on a phone), while the collision test needs simple shapes. The owner agreed on 2026-12-29 to publish this model; the full CAD stays off GitHub |
+| 12 | The simulation draws and tests collisions on the real shapes; boxes stand in while it loads | Detail costs little on the viewer's device (measured on one PC, not on a phone); a 48 m path was checked in about 1 s, so boxes are not needed for speed. The owner agreed on 2026-12-29 to publish this model; asked for the real shapes the same day; the full CAD stays off GitHub |
+| 13 | Homing scripts for the simulation are kept on the Pi with the Duet's file names; the real ones stay on the Duet's SD card, which is only read | The owner wants homing to work as on the Duet (2026-12-29). The Duet does all motion control, so the Pi must not own the real scripts |
+| 14 | The simulator is also published on GitHub Pages as a static site, built from the same files | The owner wants others to practise with a link (2026-12-29). No server to run, nothing connects to a machine, and it stays the same as the Pi's page |
 
 ## Control and safety
 - The hardwired E-stop is the safety function. Software stop (M112) is a convenience and must be labelled as such.
@@ -113,4 +115,4 @@ Depth steps of 25 microns over 80 mm are 3,200 loops. At 0.6-1.2 m per loop and 
 6. Real travel limits and feed limits. Axis directions are settled (see `CONTEXT.md`); the CAD is `ADAM_SIM.sc` on the owner's computer.
 7. Calibration station: which parts are missing, which points the tools touch, and how its sensors are read.
 8. A command line for the real machine, like the one in the simulation? It was left out on purpose so far (phase 2). It would need the same limits as jogging on every line.
-9. Where each axis homes. The simulation assumes X, Y, U, V at 0 and both tools fully retracted.
+9. Where each axis homes. The simulation's default homing scripts assume endstops at the low end of X, Y, U and V and at the retracted end of Z and W.

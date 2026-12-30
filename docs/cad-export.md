@@ -43,11 +43,17 @@ The CAD file itself is not stored here. Keep your own backup. This repository is
 **Rings, L and U shapes:** one box around them would fill the opening and cause false collisions. Model them as separate bars, or add a rule with `shape = "boxes"` to `tools/cad/simplify.toml`, as `clamp_plate` does.
 
 ## The detailed look
-`machine_look.glb` comes from the same run, so both looks always show the same CAD. It has the same nodes, nesting and pivots as `machine.glb`; its meshes are called `<node>_look_1`, `_look_2` and so on, one per colour. Calibration station meshes are `frame_cal_look_N`, so the station can be shifted on its own.
+`machine_look.glb` comes from the same run, so both looks always show the same CAD. It has the same nodes, nesting and pivots as `machine.glb`; its meshes are called `<node>_look_1`, `_look_2` and so on, one per colour, with the outlines in `<node>_look_lines`. Calibration station meshes are `frame_cal_look_N` and `frame_cal_look_lines`, so the station can be shifted on its own.
 
-A new part appears in it by itself, in its CAD colour, if it is at least 10 mm long, or 20 mm on circuit boards and in the electrical box. Calibration station parts are always drawn. The rules are under `[look]` in `tools/cad/simplify.toml`. Aim for under 300,000 triangles and 10 MB; if it grows past that, raise `curve_tolerance` or the minimum sizes.
+A new part appears in it by itself, in the colour of the group it moves with, if it is at least 6 mm long, or 20 mm on circuit boards and in the electrical box. Calibration station parts are always drawn. The rules are under `[look]` in `tools/cad/simplify.toml`. Aim for under 450,000 triangles and 16 MB; if it grows past that, raise the minimum sizes first, so that small screws go before anything else.
 
-Not drawn: tools and sheet, which the page adds itself, and the clamps' small link plates.
+Some parts are filled or simplified in `ADAM_SIM.sc`, so that they are solid for simulation: the frame bars, actuator carriages and end blocks, Y motors, limit sensors and drivers. The detailed look draws their true shapes instead, from `tools/cad/real_shapes.npz`, which was taken once from the original CAD. This happens by itself, with no extra step:
+
+- A plain 40 x 40 or 40 x 80 mm bar longer than 150 mm gets the real slotted profile at its own length, so new or resized frame bars work too.
+- If you change one of the other parts in `ADAM_SIM.sc`, the export says so and draws it as it is in your CAD.
+- The boxes in `machine.glb` never use these shapes.
+
+Not drawn: tools and sheet, which the page adds itself, the clamps' small link plates, screws under the minimum size, small connectors and nuts in the electrical box, and the limit sensors' thin flags.
 
 ## Names that must stay the same
 Renaming one of these stops the export, or changes how the part is drawn:

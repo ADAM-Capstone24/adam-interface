@@ -1,11 +1,15 @@
 """The model files, the calibration, and the page's own calculations."""
 import json
+import re
 import shutil
 import struct
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+
+from adam import homing
 
 SIM = Path(__file__).parent.parent / "adam" / "web" / "sim"
 KIN = json.loads((SIM / "model" / "kinematics.json").read_text(encoding="utf-8"))
@@ -85,3 +89,43 @@ def test_page_calculations():
     result = subprocess.run(["node", "--test", str(Path(__file__).parent / "sim.test.mjs")],
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_homing_scripts_are_kept_apart_from_the_defaults(tmp_path):
+    store = homing.HomingStore(tmp_path)
+    default = store.read()
+    assert [s["name"] for s in default] == list(homing.NAMES)
+    assert not any(s["changed"] for s in default)
+    saved = store.write(homing.Script(name="homex.g", text="G91\n"))
+    assert next(s for s in saved if s["name"] == "homex.g") == {"name": "homex.g", "changed": True, "text": "G91\n"}
+    assert store.write(homing.Script(name="homex.g")) == default
+    for name in ("config.g", "../homex.g", "HOMEX.G"):
+        with pytest.raises(homing.HomingError):
+            store.write(homing.Script(name=name, text=""))
+
+
+def test_homing_over_the_web(rig):
+    assert len(rig.client.get("/api/homing").json()) == 7
+    assert rig.post("/api/homing", name="homex.g", text="G91").status_code == 401
+    assert rig.client.get("/api/homing/duet/homex.g").status_code == 401
+    rig.login()
+    rig.wait(lambda s: s["status"] == "idle")
+    assert rig.post("/api/homing", name="homex.g", text="G91").json()[1]["changed"]
+    assert rig.post("/api/homing", name="config.g", text="").status_code == 422
+    before = dict(rig.machine.files)
+    assert "G1 H1 X" in rig.client.get("/api/homing/duet/homex.g").json()["text"]
+    assert rig.client.get("/api/homing/duet/config.g").status_code == 404
+    del rig.machine.files["0:/sys/homey.g"]
+    assert "no homey.g" in rig.client.get("/api/homing/duet/homey.g").json()["detail"]
+    assert rig.machine.files == {k: v for k, v in before.items() if k != "0:/sys/homey.g"}   # only read
+    assert not any("G28" in s for s in rig.machine.sent)
+
+
+def test_online_simulator_has_every_file_it_loads(tmp_path):
+    subprocess.run([sys.executable, SIM.parents[2] / "tools" / "build_site.py", tmp_path / "site"], check=True, capture_output=True)
+    site = tmp_path / "site"
+    for page in [*site.glob("*.js"), *site.glob("sim/*.js")]:
+        for target in re.findall(r'^import .* from "(.+)";$', page.read_text(encoding="utf-8"), re.M):
+            assert (page.parent / target).resolve().is_file(), f"{page.name} needs {target}"
+    assert {p.name for p in (site / "homing").iterdir()} == set(homing.NAMES)
+    assert not list(site.rglob("*.py")) and not list(site.rglob("*.toml"))

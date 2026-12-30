@@ -190,6 +190,15 @@ class Control:
         await self.duet.gcode(" ".join(["G28", *letters]))
         self.library.log(name, f"Homed {' '.join(letters) or 'all axes'}")
 
+    async def read_script(self, name: str, most: int) -> str:
+        """A homing script from the Duet, for the simulation. Only while idle, so a
+        print never has to share the Duet's memory with a download."""
+        self.require_idle()
+        text = await self.duet.download(f"0:/sys/{name}")
+        if len(text) > most:
+            raise Refused(f"{name} on the Duet is too long")
+        return text
+
     async def stop(self, name: str):
         """Always allowed, for anyone. A convenience, not a safety device."""
         self.stops += 1

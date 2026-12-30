@@ -1,15 +1,4 @@
-const $ = (id) => document.getElementById(id);
-
-/** Build an element. Text is always set as text, never as HTML. */
-function h(tag, props = {}, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (key.startsWith("aria-") || key === "role") el.setAttribute(key, value);
-    else el[key] = value;
-  }
-  el.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
-  return el;
-}
+import { $, ask, closeDialog, h, openDialog, segments, toast } from "./ui.js";
 
 let motion = null;
 let state = null;
@@ -25,14 +14,6 @@ let update = null;
 const axisViews = {};
 
 // --- server ----------------------------------------------------------------
-let toastTimer;
-function toast(text) {
-  $("toast").textContent = text;
-  $("toast").hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => ($("toast").hidden = true), 4000);
-}
-
 async function call(path, body = {}, method = "POST") {
   let response;
   try {
@@ -48,6 +29,13 @@ async function call(path, body = {}, method = "POST") {
   if (!response.ok) {
     throw new Error(typeof data.detail === "string" ? data.detail : "The request was not accepted");
   }
+  return data;
+}
+
+async function read(path) {
+  const response = await fetch("/api/" + path);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail ?? "The Pi could not send this");
   return data;
 }
 
@@ -104,13 +92,6 @@ setInterval(() => {
 }, 1000);
 
 // --- control page ----------------------------------------------------------
-function segments(box, values, current, choose) {
-  box.replaceChildren(...values.map((v) => h("button", {
-    textContent: v, "aria-pressed": String(v === current),
-    onclick: () => { choose(v); segments(box, values, v, choose); },
-  })));
-}
-
 function setup(m) {
   motion = m;
   feed ??= m.jog_feeds[0];
@@ -487,44 +468,6 @@ function renderUpdate() {
 // --- dialogs ---------------------------------------------------------------------
 const check = (text) => h("label", {}, h("input", { type: "checkbox", required: true }), " ", text);
 
-// Dialogs are not modal in the browser's sense: that would disable the Stop
-// button. The page below the header is made inert instead.
-let dialogDone = null;
-function setInert(on) {
-  for (const el of [document.querySelector("main"), $("banner"), $("job")]) el.inert = on;
-  $("shade").hidden = !on;
-}
-function openDialog() {
-  setInert(true);
-  $("dialog").show();
-}
-function closeDialog(confirmed = false) {
-  if (!$("dialog").open) return;
-  setInert(false);
-  $("dialog").close();
-  const done = dialogDone;
-  dialogDone = null;
-  done?.(confirmed);
-}
-addEventListener("keydown", (e) => { if (e.key === "Escape") closeDialog(); });
-
-/** Resolves true when confirmed. Required checkboxes must be ticked first. */
-function ask(title, body, confirm, cancel = "Back") {
-  closeDialog();
-  return new Promise((resolve) => {
-    const dialog = $("dialog");
-    dialog.replaceChildren(h("form", {
-      onsubmit: (e) => { e.preventDefault(); closeDialog(true); },
-    }, h("h2", {}, title),
-      body.map((b) => (typeof b === "string" ? h("p", {}, b) : b)),
-      h("div", { className: "row" },
-        h("button", { type: "button", onclick: () => closeDialog() }, cancel),
-        h("button", { className: "primary" }, confirm))));
-    dialogDone = resolve;
-    openDialog();
-  });
-}
-
 function loginDialog() {
   closeDialog();
   const dialog = $("dialog");
@@ -557,24 +500,6 @@ $("home-all").onclick = async () => {
   if (await ask("Home all axes?", ["All axes will move. Make sure the machine is clear."], "Home all")) act("home", { axes: [] });
 };
 
-// Light or dark. Until someone chooses, the page follows the device's setting.
-const dark = matchMedia("(prefers-color-scheme: dark)");
-function showTheme() {
-  const isDark = (document.documentElement.style.colorScheme || (dark.matches ? "dark" : "light")) === "dark";
-  $("theme").textContent = isDark ? "☀" : "☾";
-  $("theme").title = isDark ? "Switch to light mode" : "Switch to dark mode";
-  $("theme").setAttribute("aria-label", $("theme").title);
-  return isDark;
-}
-$("theme").onclick = () => {
-  const next = showTheme() ? "light" : "dark";
-  document.documentElement.style.colorScheme = next;
-  try { localStorage.setItem("adam-theme", next); } catch { /* not kept, still works now */ }
-  showTheme();
-};
-dark.addEventListener("change", showTheme);
-showTheme();
-
 // The 3D page is large, so it loads the first time it is opened.
 let simulation = null;
 let simulationLoading = false;
@@ -585,7 +510,13 @@ async function showSimulation(visible) {
     try {
       const { createSimulation } = await import("./sim/sim.js");
       simulation = await createSimulation($("simulation"), {
-        h, call, toast, segments, ask, files: () => files, maxFeed: () => motion?.max_feed ?? 3000, loggedIn: () => Boolean(state?.you.name),
+        h, call, toast, segments, ask, get: read,
+        content: async (file) => {
+          const response = await fetch(`/api/files/${file.id}/content`);
+          if (!response.ok) throw new Error(`${file.name} could not be read from the Pi`);
+          return response.text();
+        },
+        files: () => files, maxFeed: () => motion?.max_feed ?? 3000, loggedIn: () => Boolean(state?.you.name),
         save: (name, text) => upload(new File([text], name, { type: "text/plain" })),
       });
       simulation.live(state);

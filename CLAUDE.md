@@ -30,7 +30,9 @@ Web interface, hosted on a Raspberry Pi, for a double-sided incremental sheet me
 - `adam/preview.py` gallery pictures; `docs/cad-export.md` how the CAD becomes the 3D model
 - `adam/library.py` stored files, print history and log; `adam/app.py` web server
 - `adam/web/` plain HTML/CSS/JS. No build step, no Node, no CDN: it must work offline
-- `adam/web/sim/` the Simulation page: `sim.js` scene and page, `gcode.js` G-code to positions, `collide.js` collision test, `model/` files made from the CAD by `tools/cad/export_sim.py` (never edit by hand). `docs/SIMULATION.md` explains it
+- `adam/web/sim/` the Simulation page: `sim.js` scene and page, `gcode.js` G-code to positions, `precise.js` collision test on the real shapes (`collide.js` the simple one used while loading), `guide.js` command list and examples, `model/` files made from the CAD by `tools/cad/export_sim.py` (never edit by hand). `docs/SIMULATION.md` explains it
+- `site/` and `tools/build_site.py` the online simulator, published to GitHub Pages from `main`; it shares `adam/web/sim/` and `ui.js`, so keep both working
+- `adam/homing.py` homing scripts for the model (defaults in `adam/homing/`); `adam/web/sim/cad.js` outlines, cut-open views and view cube
 - `adam/simulation.py` calibration of the 3D model, stored per machine in the data folder. `adam/web/vendor/three.js` is a bundled library
 - `config/machine.toml` defaults for every machine; `config/local.toml` (untracked) or `ADAM_CONFIG` for one machine's values
 - `install.sh` installs and updates a Pi; `deploy/` systemd unit and the `adam-interface` command; `docs/SETUP.md` the guide for people

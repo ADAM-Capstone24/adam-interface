@@ -42,7 +42,7 @@ class Duet:
     async def close(self):
         await self.http.aclose()
 
-    async def _request(self, method: str, path: str, **kw) -> httpx.Response:
+    async def _request(self, method: str, path: str, missing: bool = False, **kw) -> httpx.Response:
         try:
             r = await self.http.request(method, path, **kw)
         except httpx.HTTPError as e:
@@ -50,7 +50,7 @@ class Duet:
         if r.status_code == 401:
             self.session = False
             raise DuetError("Duet session expired")
-        if r.status_code != 200:
+        if r.status_code != 200 and not (missing and r.status_code == 404):
             raise DuetError(f"Duet returned HTTP {r.status_code}")
         return r
 
@@ -107,6 +107,15 @@ class Duet:
         if not self.session:
             await self.connect()
         await self._json("/rr_gcode", gcode=code)
+
+    async def download(self, name: str) -> str:
+        """A small text file from the SD card."""
+        if not self.session:
+            await self.connect()
+        r = await self._request("GET", "/rr_download", params={"name": name}, missing=True)
+        if r.status_code == 404:
+            raise DuetError(f"The Duet has no {name.rsplit('/', 1)[-1]}")
+        return r.content.decode("utf-8", errors="replace")
 
     async def clear_jobs(self):
         """Remove earlier job copies so the SD card does not fill up."""

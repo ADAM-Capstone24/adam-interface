@@ -14,12 +14,23 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 WORD = re.compile(r"([A-Z])([-+]?\d*\.?\d+)")
 
 
+# Homing scripts on the SD card, in the usual Duet style: fast, back off, slow.
+# This simulation of the firmware does not run them; G28 above simply homes.
+SCRIPTS = {"homeall.g": "; homeall.g on the simulated Duet\n" + "".join(
+    f'M98 P"home{a}.g"\n' for a in "zwxyuv")}
+for _a, _far, _back in (("X", -600, 5), ("Y", -800, 5), ("Z", 300, -5),
+                        ("U", -600, 5), ("V", -800, 5), ("W", -300, 5)):
+    SCRIPTS[f"home{_a.lower()}.g"] = (
+        f"; home{_a.lower()}.g on the simulated Duet\nG91\nG1 H1 {_a}{_far} F3000\n"
+        f"G1 {_a}{_back} F3000\nG1 H1 {_a}{_far} F300\nG90\n")
+
+
 class FakeMachine:
     def __init__(self, axes: list[dict], password: str = "", speed: float = 1.0):
         self.axes = axes
         self.password = password
         self.speed = speed
-        self.files: dict[str, bytes] = {}
+        self.files: dict[str, bytes] = {f"0:/sys/{n}": t.encode() for n, t in SCRIPTS.items()}
         self.sent: list[str] = []
         self.reply = ""
         self.reply_seq = 0
@@ -245,6 +256,11 @@ def create_fake(machine: FakeMachine) -> FastAPI:
         names = [n[len(dir) + 1:] for n in machine.files if n.startswith(dir + "/")]
         return {"dir": dir, "first": first, "next": 0, "err": 0,
                 "files": [{"type": "f", "name": n} for n in names]}
+
+    @app.get("/rr_download")
+    async def download(name: str):
+        body = machine.files.get(name)
+        return PlainTextResponse("", 404) if body is None else PlainTextResponse(body)
 
     @app.get("/rr_delete")
     async def delete(name: str):

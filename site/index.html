@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADAM simulator</title>
+<meta name="description" content="Try G-code on a 3D model of a double-sided incremental sheet forming machine.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script>try { document.documentElement.style.colorScheme = localStorage.getItem("adam-theme") || ""; } catch {}</script>
+</head>
+<body>
+<header>
+  <div class="brand">ADAM simulator</div>
+  <span class="muted">Runs in your browser. No machine is connected.</span>
+  <div class="spacer"></div>
+  <button id="theme" class="icon"></button>
+</header>
+<main>
+  <section id="simulation"><div class="empty" role="status">Loading the 3D model</div></section>
+</main>
+<div id="shade" hidden></div>
+<dialog id="dialog" aria-label="Confirmation"></dialog>
+<div id="toast" role="alert" hidden></div>
+<script type="module" src="online.js"></script>
+</body>
+</html>
