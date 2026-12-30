@@ -26,6 +26,7 @@ export function createCamera(box, showButton) {
     note.textContent = text;
     note.hidden = !text;
     box.classList.toggle("old", Boolean(text));
+    box.classList.toggle("off", text.startsWith("No camera found"));   // no need for a large empty box
   }
   function forget() {   // an old picture must not look like the machine as it is now
     image.hidden = true;
@@ -38,7 +39,7 @@ export function createCamera(box, showButton) {
     socket = ws;
     ws.binaryType = "blob";
     let reason = "";
-    say("Starting the camera");
+    if (!box.classList.contains("off")) say("Starting the camera");
     ws.onopen = () => ws.send("next");
     ws.onmessage = async ({ data }) => {
       if (ws !== socket) return;

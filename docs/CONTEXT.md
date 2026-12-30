@@ -69,6 +69,12 @@ Also requested on 2026-12-29:
 - A way to find the Duet on the network and choose it in the interface
 - A camera view of the machine on the Control page of the web version (probably a USB camera, not selected), active only while someone watches
 
+Also requested on 2026-12-29:
+- Mandatory collision checks before prints, for all uploads, with flagged collisions shown in the simulator where they occur
+- Print opens a settings page that reads the machine's values, compares them with the simulation and the G-code, and makes sure everything is ready. Later the machine measures things like sheet thickness and positions before a print and saves them in a file on the Duet, for this check to use
+- The main view of a print file is the 3D model of the sheet being printed. Photos at the start and end of a print are welcome but not necessary, and not if they take too much space or slow things down
+- Every page must line up and look professional, to Apple's standard
+
 Wanted, later:
 - G-code path visualisation
 - Simulation with a 3D machine model: collisions and paths that should not run

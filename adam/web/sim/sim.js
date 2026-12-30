@@ -176,11 +176,11 @@ export async function createSimulation(root, app) {
     return now;
   }
   /** What a solid is called at the point where it was hit. */
-  function called(solid, point) {
+  function called(solid, point, among = boxes) {
     if (solid.name || !point) return solid.name ?? solid.group;
     let best = null;
     let least = Infinity;
-    for (const { name, group, box } of boxes) {
+    for (const { name, group, box } of among) {
       if (group !== solid.group) continue;
       const away = Math.hypot(...[0, 1, 2].map((k) => Math.max(box[k] - point[k], 0, point[k] - box[k + 3])));
       const size = away + Math.hypot(box[3] - box[0], box[4] - box[1], box[5] - box[2]) / 1e4;   // the smaller one when it is in both
@@ -271,6 +271,7 @@ export async function createSimulation(root, app) {
   let unknown = [];   // axes whose real position is not known, in the live view
   let boxes = [];
   let allPairs = [];
+  let spread = [];
   let tracker = null;   // the pairs of real shapes, followed as the model moves
   let checking = 0;
   let visible = false;
@@ -342,7 +343,7 @@ export async function createSimulation(root, app) {
   }
 
   /** Apply everything that is not an axis, then measure all parts again. */
-  function arrange() {
+  function arrange(checked = true) {
     const rad = THREE.MathUtils.degToRad;
     bar.object.position.copy(bar.base).addScaledVector(new THREE.Vector3(...bar.direction), setup.bar - bar.home);
     door.object.quaternion.setFromAxisAngle(new THREE.Vector3(...door.axis), rad(setup.door - door.home));
@@ -378,7 +379,7 @@ export async function createSimulation(root, app) {
     clampCount();
     measure();
     place();
-    if (run && mode === "gcode") check();
+    if (checked && run && mode === "gcode") check();
   }
 
   function measure() {
@@ -399,11 +400,14 @@ export async function createSimulation(root, app) {
         ? rings.map(([v, r]) => [z + v - t.out, r])
         : rings.map(([v, r]) => [z - v + t.out, r]).reverse() };
     });
-    const ends = axes.map(travel);
-    const spread = [0, 0.5, 1].map((k) => toOffset(ends.map(([low, high]) => low + (high - low) * k)));
+    spread = spreadOf();
     if (shapes.length) tracker = createTracker(solidPairs(settle(), spread));
     else allPairs = pairs(boxes, outlines, spread);
   }
+  const spreadOf = () => {
+    const ends = axes.map(travel);
+    return [0, 0.5, 1].map((k) => toOffset(ends.map(([low, high]) => low + (high - low) * k)));
+  };
 
   /** The part of the sheet over the clamp plates. The middle is meant to be
    *  touched and pressed out of shape, so it is not tested. */
@@ -598,6 +602,118 @@ export async function createSimulation(root, app) {
     playing = on && Boolean(run);
     if (playing && time >= run.seconds) seek(0);
     ui.play.textContent = playing ? "Pause" : "Play";
+  }
+
+  // --- files, before they are printed --------------------------------------------
+  /** Set the model up as `basis` says: the sheet, tools and calibration kept on the
+   *  Pi and what the Duet reports. Clamps closed, bar against the sheet, door shut. */
+  function setUp(basis) {
+    calibration = basis.calibration;
+    source = "Duet";
+    if (basis.duet) duet = { ...duet, axes: Object.fromEntries(Object.entries(basis.duet).map(([k, v]) => [k, { ...duet?.axes?.[k], ...v }])) };
+    Object.assign(setup, { sheet: true, door: 0 });
+    for (const c of clamps) c.open = false;
+    useSetup(basis);
+  }
+  /** Only the sheet, the bar that follows it, and the tools. */
+  function useSetup(basis) {
+    Object.assign(setup, { size: [basis.sheet.width, basis.sheet.depth], thickness: basis.sheet.thickness,
+      bar: Math.min(barHigh, Math.max(barLow, Math.round(basis.sheet.depth))) });
+    for (const t of tools) {
+      const kept = basis.tools[t.side];
+      t.out = kept.stickout - normalOut;
+      t.chosen = Math.max(0, t.variants.findIndex((v) => v.tip_radius_mm === kept.tip_radius));
+    }
+  }
+
+  /** Check a whole file with the setup in `basis`, from the pose `start` or else
+   *  from where a program starts here. What the page shows does not change. */
+  async function checkFile(file, basis, start, progress) {
+    await (looking ??= loadLook());
+    if (!shapes.length) throw new Error("The detailed model is not available, so collisions cannot be checked");
+    const before = { calibration, source, duet, setup: { ...setup, size: [...setup.size] }, open: clamps.map((c) => c.open), tools: tools.map((t) => [t.out, t.chosen]) };
+    let job, names;
+    try {
+      setUp(basis);
+      arrange(false);
+      names = boxes;
+      const solids = settle().map(({ group, name, tree: { triangles, boxes: b, kids }, at }) => ({ group, name, tree: { triangles, boxes: b, kids }, at }));
+      const add = toOffset([0, 0, 0, 0, 0, 0]);
+      const tip = (i) => ({ x: shift(axes[i * 3]), y: shift(axes[i * 3 + 1]), r: tools[i].variants[tools[i].chosen].tip_radius_mm,
+        z: shift(axes[i * 3 + 2]) + (i ? 1 : -1) * (tools[i].out - tools[i].variants[tools[i].chosen].tip_radius_mm) });
+      const [from, zero] = [start ?? park(), zeros()];
+      const home = park();   // where G28 goes
+      const ends = axes.map((a, i) => [from[i], home[i], ...(file.report?.bounds[a.letter] ?? []).map((v) => Math.min(travel(a)[1], Math.max(travel(a)[0], v + zero[i])))]);
+      const reach = [ends.map((e) => Math.min(...e)), ends.map((e) => Math.max(...e))];
+      job = { url: new URL(`/api/files/${file.id}/content`, location.href).href, solids, spread, add, reach, tips: { top: tip(0), bottom: tip(1) },
+        options: { limits: Object.fromEntries(axes.map((a) => [a.letter, travel(a)])), park: from, maxFeed: basis.max_feed, zero } };
+    } finally {
+      ({ calibration, source, duet } = before);
+      Object.assign(setup, before.setup);
+      clamps.forEach((c, i) => (c.open = before.open[i]));
+      tools.forEach((t, i) => ([t.out, t.chosen] = before.tools[i]));
+      arrange(false);
+    }
+    const found = await new Promise((resolve, reject) => {
+      const worker = new Worker(new URL("./check.js", import.meta.url), { type: "module" });
+      const end = (act, value) => { worker.terminate(); act(value); };
+      worker.onmessage = ({ data }) => {
+        if (data.error) end(reject, new Error(data.error));
+        else if (data.done) end(resolve, data);
+        else progress?.(data.progress);
+      };
+      worker.onerror = (e) => end(reject, new Error(e.message || "The collision check could not start"));
+      worker.postMessage(job);
+    });
+    const merged = new Map();   // many solids make up one clamp or holder
+    for (const c of found.hits.sort((a, b) => a.line - b.line)) {
+      const text = [[c.a, 0], [c.b, 1]].map(([i, k]) => readable(called(job.solids[i], c.where?.[k], names))).join(" hits ");
+      if (!merged.has(text)) merged.set(text, { text, line: c.line, pose: c.pose });
+    }
+    // A move past the end of the travel was cut short, so the rest was not really checked.
+    const cut = found.issues.filter((i) => i.message.includes("only travels from")).map((i) => ({ text: i.message, line: i.line, pose: null }));
+    return { start: job.options.park, gap: found.gap, hits: [...merged.values(), ...cut] };
+  }
+
+  /** Open a file with the setup it is checked with, at the place of a collision. */
+  async function showFile(file, basis, hit) {
+    if (file.size <= BIGGEST) {
+      const text = await app.content(file);
+      if (written().length && ui.code.value.trim() !== text.trim() && !await app.ask("Replace the program in the simulator?",
+        ["The lines in the program now are removed. Save them to Files first if you want to keep them."], "Replace")) return false;
+      setProgram(text);
+      name.value = file.name;
+    }
+    app.segments(ui.modes, Object.keys(modeNames), "Try G-code", (v) => setMode(modeNames[v]));
+    setMode("gcode");
+    setUp(basis);
+    buildSettings();
+    arrange(false);
+    showSource();
+    if (file.size <= BIGGEST) use(await prepare(ui.code.value));
+    else { run = null; ui.result.replaceChildren(h("p", { className: "muted" }, `${file.name} is too long to play here, so only this position is shown.`)); }
+    if (hit?.pose) {
+      if (run) seek(timeAt(hit));
+      pose = [...hit.pose];
+      place();
+    }
+    reply(hit ? `${file.name}, line ${hit.line}: ${hit.text}` : `${file.name} with the setup for printing`, Boolean(hit));
+    return true;
+  }
+
+  /** When the run passes a pose on a line. */
+  function timeAt({ line, pose: at }) {
+    let best = 0;
+    let least = Infinity;
+    for (let i = 1; i < run.lines.length; i++) {
+      if (run.lines[i] !== line) continue;
+      const [a, b] = [run.points.subarray(i * 6 - 6, i * 6), run.points.subarray(i * 6, i * 6 + 6)];
+      const length = a.reduce((n, v, k) => n + (b[k] - v) ** 2, 0);
+      const part = length ? Math.min(1, Math.max(0, a.reduce((n, v, k) => n + (at[k] - v) * (b[k] - v), 0) / length)) : 1;
+      const away = a.reduce((n, v, k) => n + (v + (b[k] - v) * part - at[k]) ** 2, 0);
+      if (away < least) { least = away; best = run.times[i - 1] + (run.times[i] - run.times[i - 1]) * part; }
+    }
+    return best;
   }
 
   async function check() {
@@ -839,23 +955,25 @@ export async function createSimulation(root, app) {
   setup.bar = Math.round(setup.bar);
   Object.assign(ui.bar, { min: barLow, max: barHigh, step: 1, oninput: () => moveBar(ui.bar.valueAsNumber) });
   const limitsOf = kin.sheet;
-  const settings = h("details", { open: true }, h("summary", {}, "Sheet, clamp bar and tools"),
+  const settings = h("details", { open: true });
+  const keepSheet = () => { if (!app.online) keepSetup(); };   // the online page keeps tools only
+  const buildSettings = () => settings.replaceChildren(...[h("summary", {}, "Sheet, clamp bar and tools"),
     h("p", { className: "note" }, "Click a clamp in the model to open or close only that one."),
     tick("Sheet mounted", setup.sheet, (v) => (setup.sheet = v)),
-    bounded("Sheet thickness (mm)", setup.thickness, limitsOf.thickness_mm.min, limitsOf.thickness_mm.max, 0.1, (v) => (setup.thickness = v)),
-    bounded("Sheet width (mm)", setup.size[0], 50, limitsOf.largest_mm[0], 1, (v) => (setup.size[0] = v)),
-    bounded("Sheet depth (mm)", setup.size[1], 50, bar.limits[1], 1, (v) => (setup.size[1] = v)),
+    bounded("Sheet thickness (mm)", setup.thickness, limitsOf.thickness_mm.min, limitsOf.thickness_mm.max, 0.1, (v) => { setup.thickness = v; keepSheet(); }),
+    bounded("Sheet width (mm)", setup.size[0], 50, limitsOf.largest_mm[0], 1, (v) => { setup.size[0] = v; keepSheet(); }),
+    bounded("Sheet depth (mm)", setup.size[1], barLow, bar.limits[1], 1, (v) => { setup.size[1] = v; keepSheet(); }),
     h("div", { className: "bar" },
       h("div", {}, h("strong", {}, "Rear clamp bar"), ui.barState),
       h("div", { className: "line" }, h("span", { className: "muted" }, "Front"), ui.bar, h("span", { className: "muted" }, "Back")),
       h("button", { onclick: () => moveBar(setup.size[1]) }, "Fit to sheet"), ui.barNote),
     ...tools.flatMap((t) => {
       const select = h("select", {}, t.variants.map((v, i) => h("option", { value: i, selected: i === t.chosen }, `${v.tip_radius_mm} mm`)));
-      select.onchange = () => { t.chosen = Number(select.value); arrange(); keepTools(); };
+      select.onchange = () => { t.chosen = Number(select.value); arrange(); keepSetup(); };
       const [low, high] = kin.tools.offset.limits;
       const label = t.side === "top" ? "Top tool" : "Bottom tool";
       return [h("label", { className: "slide" }, h("span", {}, `${label} tip radius`), select),
-        bounded(`${label} sticks out (mm)`, normalOut + t.out, normalOut + low, normalOut + high, 0.1, (v) => { t.out = Math.round((v - normalOut) * 1000) / 1000; keepTools(); refresh(); })];
+        bounded(`${label} sticks out (mm)`, normalOut + t.out, normalOut + low, normalOut + high, 0.1, (v) => { t.out = Math.round((v - normalOut) * 1000) / 1000; keepSetup(); refresh(); })];
     }),
     h("p", { className: "note" }, `Measure from the end face of the holder to the tip. ${normalOut} mm is all the way in. Past 120 mm less than 25 mm of the rod is held.`), ui.length,
     kin.look && tick("Detailed look (turn off on slow devices)", setup.detailed, (v) => {
@@ -864,7 +982,8 @@ export async function createSimulation(root, app) {
       if (v) showLook();
     }),
     tick("See through the frame", false, (v) => (setup.solid = !v)),
-    h("div", { className: "row small" }, h("span", {}, "Electrical box door"), ui.doorState, ui.door));
+    h("div", { className: "row small" }, h("span", {}, "Electrical box door"), ui.doorState, ui.door)].filter(Boolean));
+  buildSettings();
 
   /** Work the program out again after limits, offsets or tools changed. */
   async function refresh() {
@@ -876,10 +995,31 @@ export async function createSimulation(root, app) {
     } else { pose = park(); place(); }
     showSource();
   }
-  async function keepTools() {
-    if (!app.loggedIn()) return toast("Used on this page only. Log in to keep the tool settings on this Pi");
+  /** The sheet and tools are one setup, shared with the page before a print. */
+  let known = "";
+  const sameSetup = (b) => JSON.stringify([b.sheet, b.tools]);
+  async function readSetup() {
+    if (app.online) return;
+    try {
+      const basis = await app.get("basis");
+      if (sameSetup(basis) === known) return;
+      known = sameSetup(basis);
+      calibration = basis.calibration;
+      useSetup(basis);
+      buildSettings();
+      arrange();
+      refresh();
+    } catch (e) { toast(e.message); }
+  }
+  async function keepSetup() {
+    if (!app.loggedIn()) return toast("Used on this page only. Log in to keep the setup on this Pi");
     const next = Object.fromEntries(tools.map((t) => [t.side, { stickout: normalOut + t.out, tip_radius: t.variants[t.chosen].tip_radius_mm }]));
-    try { calibration = await app.call("calibration", { ...calibration, tools: next }); } catch (e) { toast(e.message); }
+    try {
+      if (app.online) { calibration = await app.call("calibration", { ...calibration, tools: next }); return; }
+      const basis = await app.call("setup", { sheet: { width: setup.size[0], depth: setup.size[1], thickness: setup.thickness }, tools: next });
+      known = sameSetup(basis);
+      calibration = basis.calibration;
+    } catch (e) { toast(e.message); }
   }
 
   // --- limits and offsets from the Duet ----------------------------------------
@@ -1059,9 +1199,9 @@ export async function createSimulation(root, app) {
       if (duet && JSON.stringify([duet.axes, duet.config]) !== before) { if (source !== "CAD") { arrange(); refresh(); } else showSource(); }
       followLive();
     },
-    files: listFiles,
+    files: listFiles, checkFile, showFile,
     show(on) {
-      if (on && !visible) { visible = true; dirty = true; requestAnimationFrame((t) => { last = t; frame(t); }); }
+      if (on && !visible) { visible = true; readSetup(); dirty = true; requestAnimationFrame((t) => { last = t; frame(t); }); }
       if (!on) { visible = false; play(false); }
     },
     // For tests and the browser console.

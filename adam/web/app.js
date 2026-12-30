@@ -1,4 +1,6 @@
 import { createCamera } from "./camera.js";
+import { createPart } from "./part.js";
+import { createPrint } from "./print.js";
 import { $, ask, closeDialog, h, openDialog, segments, toast } from "./ui.js";
 
 let motion = null;
@@ -59,8 +61,8 @@ function connect() {
       loadUpdate();
       loadDuet();
     }
-    if (data.type === "state") { state = data.state; render(); simulation?.live(state); }
-    if (data.type === "files") { files = data.files; runs = data.runs; renderFiles(); renderRuns(); simulation?.files(); }
+    if (data.type === "state") { state = data.state; render(); simulation?.live(state); print.update(); }
+    if (data.type === "files") { files = data.files; runs = data.runs; renderFiles(); renderRuns(); simulation?.files(); print.update(); checkUploads(); }
     if (data.type === "log") renderLog(data.entries);
   };
   ws.onclose = (event) => {
@@ -80,6 +82,7 @@ function reconnect() {
 function lost(text) {
   state = null;
   simulation?.live(null);
+  print.update();
   $("banner").replaceChildren(text);
   $("banner").className = "bad";
   $("banner").hidden = false;
@@ -160,7 +163,7 @@ function setEnabled() {
   for (const view of Object.values(axisViews)) view.home.disabled = !ready;
   $("home-all").disabled = !ready;
   const start = $("start");
-  if (start) start.disabled = !ready || start.dataset.ok !== "1";
+  if (start) start.disabled = start.dataset.ok !== "1";
 }
 
 function render() {
@@ -236,12 +239,12 @@ function renderSession() {
         h("button", { onclick: loginDialog }, "Log in")];
     }
     return [
+      !you.control && h("span", { className: "muted" }, holder ? `${holder} is in control` : "Nobody in control"),
       you.control
         ? h("button", { onclick: () => act("control/release") }, "Release control")
         : h("button", { className: "primary", onclick: takeControl }, "Take control"),
-      h("span", { className: "muted" }, you.control ? "You are in control" : holder ? `${holder} is in control` : "Nobody in control"),
       h("button", { onclick: async () => { if (await act("logout")) reconnect(); } }, "Log out"),
-    ];
+    ].filter(Boolean);
   });
 }
 
@@ -278,7 +281,16 @@ async function cancelJob() {
 }
 
 // --- files page --------------------------------------------------------------
-const BADGE = { pass: "Passed", warning: "Warnings", blocked: "Blocked" };
+/** What to say about a file in a few words, and how it looks. */
+function verdict(file) {
+  const { report, collision } = file;
+  if (!report) return ["Checking", ""];
+  if (report.result === "blocked") return ["Cannot run", "blocked"];
+  if (checking === file.id) return [`Checking collisions, ${Math.round(checked * 100)}%`, ""];
+  if (collision?.hits.length) return [collision.hits.length > 1 ? `${collision.hits.length} collisions` : "1 collision", "blocked"];
+  if (!collision) return ["Collisions not checked", "warning"];
+  return report.result === "warning" ? ["No collisions, has warnings", "warning"] : ["No problems found", "pass"];
+}
 const size = (n) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`);
 
 const RESULT = { completed: ["Completed", "pass"], cancelled: ["Cancelled", "warning"], stopped: ["Stopped", "blocked"], unknown: ["Result unknown", ""] };
@@ -291,7 +303,7 @@ function picture(file) {
 }
 
 function renderFiles() {
-  if (!files.some((f) => f.id === selected)) selected = files[0]?.id ?? null;
+  if (!files.some((f) => f.id === selected) && !uploads.has(selected)) selected = files[0]?.id ?? null;
   const words = $("search").value.toLowerCase();
   const shown = files.filter((f) => f.name.toLowerCase().includes(words));
   $("file-list").replaceChildren(...(shown.length ? shown.map((f) => h("button", {
@@ -304,7 +316,7 @@ function renderFiles() {
     },
   }, picture(f), h("div", { className: "name" }, f.name),
     h("div", { className: "muted" }, f.runs ? `Printed ${f.runs} time${f.runs > 1 ? "s" : ""}` : "Not printed yet"),
-    h("span", { className: `badge ${f.report?.result ?? ""}` }, BADGE[f.report?.result] ?? "Checking")))
+    h("span", { className: `badge ${verdict(f)[1]}` }, verdict(f)[0])))
     : [h("div", { className: "empty" }, files.length ? "No file matches" : "No files yet")]));
   renderDetail();
 }
@@ -322,6 +334,10 @@ function runRow(run, withFile) {
     withFile && h("td", {}, run.name), h("td", {}, run.who),
     h("td", {}, run.ended ? time(run.ended - run.started) : "–"),
     h("td", {}, h("span", { className: `badge ${tone}` }, label)),
+    h("td", {}, h("div", { className: "photos" }, ["start", "end"].filter((m) => run.photos.includes(m)).map((m) => {
+      const url = `/api/runs/${run.id}/${m}.jpg`;
+      return h("a", { href: url, target: "_blank", title: m === "start" ? "At the start" : "At the end" }, h("img", { src: url, alt: `Photo at the ${m} of the print`, loading: "lazy" }));
+    }))),
     withFile && h("td", {}, files.some((f) => f.id === run.file_id)
       ? h("button", { onclick: () => openFile(run.file_id) }, "Open file")
       : h("span", { className: "muted" }, "File deleted")));
@@ -330,59 +346,117 @@ function runRow(run, withFile) {
 function renderRuns() {
   $("run-list").replaceChildren(runs.length
     ? h("div", { className: "scroll" }, h("table", {},
-        h("tr", {}, ["Started", "File", "By", "Time taken", "Result", ""].map((t) => h("th", {}, t))),
+        h("tr", {}, ["Started", "File", "By", "Time taken", "Result", "Photos", ""].map((t) => h("th", {}, t))),
         runs.map((run) => runRow(run, true))))
     : h("div", { className: "empty" }, "Prints will be listed here"));
 }
 $("search").oninput = renderFiles;
 
+/** The collisions of a file, each leading to its place in the simulator. */
+function hitList(file) {
+  const hits = file.collision?.hits ?? [];
+  if (!hits.length) return "";
+  return h("ul", { className: "issues" }, hits.map((hit) => h("li", { className: "hit" },
+    h("div", {}, h("strong", {}, hit.text[0].toUpperCase() + hit.text.slice(1)), h("div", { className: "muted" }, `Line ${hit.line.toLocaleString()}`)),
+    h("button", { onclick: () => showInSimulator(file, hit) }, "Show"))));
+}
+
+const part = createPart();
+const onPage = (page) => location.hash.startsWith(`#/${page}`);
+let detail = "";
 function renderDetail() {
+  if (!onPage("files")) return;   // the 3D view may be on another page now
   const file = files.find((f) => f.id === selected);
-  if (!file) return $("detail").replaceChildren(h("div", { className: "empty" }, "Upload a file to see its check results"));
-  const report = file.report;
+  if (!file) { detail = ""; return $("detail").replaceChildren(h("div", { className: "empty" }, "Upload a file to see its check results")); }
   const history = runs.filter((run) => run.file_id === file.id).slice(0, 10);
-  const start = h("button", { id: "start", className: "primary", onclick: () => startDialog(file) }, file.runs ? "Print again" : "Start print");
+  const key = JSON.stringify([file, history, checking, checking === file.id && checked, Boolean(state?.you.name), motion]);
+  if (key === detail && $("detail").contains(part.element)) return;
+  detail = key;
+  const report = file.report;
+  const start = h("button", { id: "start", className: "primary", onclick: () => (location.hash = `#/print/${file.id}`) }, file.runs ? "Print again" : "Print");
   start.dataset.ok = report && report.result !== "blocked" ? "1" : "0";
+  part.show(file);
+  const [text, tone] = verdict(file);
   $("detail").replaceChildren(...[
-    h("h2", {}, file.name),
-    picture(file),
-    file.preview && h("p", { className: "note" }, "Seen from above. Colour shows tool height: blue is lowest, orange is highest."),
-    h("p", { className: "muted" }, `${size(file.size)} · uploaded by ${file.uploader}, ${when(file.uploaded)}`),
+    h("div", { className: "title" }, h("h2", {}, file.name), h("span", { className: `badge ${tone}` }, text)),
+    part.element,
+    h("p", { className: "note" }, file.part ? "The sheet as this file forms it, worked out from where the tools go."
+      : file.preview ? "Seen from above. Colour shows tool height: blue is lowest, orange is highest." : ""),
+    h("div", { className: "row" }, start,
+      report && report.result !== "blocked" && h("button", { disabled: !state?.you.name || Boolean(checking), onclick: () => checkCollisions(file).catch((e) => toast(e.message)) }, "Check collisions"),
+      report && h("button", { onclick: () => showInSimulator(file) }, "Simulate"),
+      h("div", { className: "spacer" }),
+      h("button", { className: "danger", disabled: !state?.you.name, onclick: () => deleteFile(file) }, "Delete")),
+    hitList(file),
     ...(!report ? [h("p", { className: "muted" }, "Checking the file. Large files can take a minute or more.")] : [
-      h("div", { className: `badge ${report.result}` },
-        { pass: "Passed the file check", warning: "Can run after you accept the warnings", blocked: "Cannot run" }[report.result]),
       report.issues.length > 0 && h("ul", { className: "issues" }, report.issues.map((i) => h("li", {},
         h("div", { className: `badge ${i.level}` }, i.level === "blocked" ? "Blocked" : "Warning"),
         i.message,
         h("div", { className: "muted" }, i.count > 1 ? `First at line ${i.line}, ${i.count} times` : i.line ? `Line ${i.line}` : "")))),
-      h("table", {},
+      h("table", { className: "numbers" },
         h("tr", {}, h("th", {}, "Axis"), h("th", {}, "From (mm)"), h("th", {}, "To (mm)")),
-        Object.entries(report.bounds).map(([a, [low, high]]) => h("tr", {}, h("td", {}, a), h("td", {}, low), h("td", {}, high)))),
-      h("p", { className: "muted" }, `${report.moves.toLocaleString()} moves · at least ${time(report.seconds)}`),
-      h("p", { className: "note" }, "Checked: commands, axis limits and feed rates. Not checked: tools touching each other, the clamps or the frame."),
+        Object.entries(report.bounds).map(([a, [low, high]]) => h("tr", {}, h("td", {}, a), h("td", {}, low.toFixed(2)), h("td", {}, high.toFixed(2))))),
+      h("p", { className: "muted" }, `${report.moves.toLocaleString()} moves · at least ${time(report.seconds)} · ${size(file.size)}`),
     ].filter(Boolean)),
-    h("div", { className: "row" }, start,
-      h("button", { className: "danger", disabled: !state?.you.name, onclick: () => deleteFile(file) }, "Delete")),
+    h("p", { className: "muted" }, `Uploaded by ${file.uploader}, ${when(file.uploaded)}`),
     ...(history.length ? [h("h2", { className: "later" }, "Print history"),
       h("div", { className: "scroll" }, h("table", {}, history.map((run) => runRow(run, false))))] : [])].filter(Boolean));
   setEnabled();
+}
+
+// --- collision check -----------------------------------------------------------
+let checking = null;    // id of the file being checked
+let checked = 0;        // how much of it, 0 to 1
+const uploads = new Set();   // files from this page that still need their first check
+
+/** Runs in this browser, on the shapes of the Simulation page. The Pi keeps the
+ *  result. `here`: from where the machine is now, as a print needs it. */
+async function checkCollisions(file, here = false) {
+  if (checking) throw new Error("Another file is being checked for collisions. Try again when it is done");
+  checking = file.id;
+  checked = 0;
+  const show = () => { renderFiles(); print.progress(); };
+  show();
+  try {
+    const basis = await read("basis");
+    const place = [..."XYZUVW"].map((a) => basis.positions[a]);
+    if (here && place.some((v) => typeof v !== "number")) throw new Error("Home all axes first");
+    if (!await loadSimulation()) throw new Error("This device cannot show the 3D model, so it cannot check for collisions. Use another computer");
+    let last = 0;
+    const result = await simulation.checkFile(file, basis, here ? place : null, (value) => {
+      checked = value;
+      if (Date.now() - last > 300) { last = Date.now(); show(); }
+    });
+    await call(`files/${file.id}/collisions`, { key: basis.key, start: result.start, gap: result.gap?.mm ?? null,
+      hits: result.hits.slice(0, 40).map((x) => ({ text: x.text.slice(0, 300), line: x.line, pose: x.pose ? [...x.pose] : null })) });
+  } finally {
+    checking = null;
+    show();
+    checkUploads();
+  }
+}
+
+async function checkUploads() {
+  if (checking) return;
+  for (const id of uploads) {
+    const file = files.find((f) => f.id === id);
+    if (!file?.report) continue;
+    uploads.delete(id);
+    if (file.report.result === "blocked" || file.collision) continue;
+    return checkCollisions(file).catch((e) => toast(`${file.name} was not checked for collisions: ${e.message}`));
+  }
+}
+
+async function showInSimulator(file, hit) {
+  location.hash = "#/simulation";
+  if (!await loadSimulation()) return;
+  try { await simulation.showFile(file, await read("basis"), hit); } catch (e) { toast(e.message); }
 }
 
 async function deleteFile(file) {
   if (await ask(`Delete ${file.name}?`, ["It is removed from the Pi and cannot be recovered."], "Delete file")) {
     act(`files/${file.id}`, null, "DELETE");
   }
-}
-
-async function startDialog(file) {
-  const warnings = file.report.issues.filter((i) => i.level === "warning");
-  const ok = await ask(`Start ${file.name}?`, [
-    check("The sheet is clamped"),
-    check("The right tools are fitted on both sides"),
-    check("The machine is clear and the E-stop is within reach"),
-    warnings.length > 0 && check(`I have read the ${warnings.length} warning${warnings.length > 1 ? "s" : ""}`),
-  ].filter(Boolean), "Start print");
-  if (ok) act(`files/${file.id}/start`, { accept_warnings: warnings.length > 0 });
 }
 
 function upload(file) {
@@ -398,10 +472,10 @@ function upload(file) {
     uploading = false;
     $("file").value = "";
     $("drop-title").textContent = "Choose or drop a G-code file";
-    $("drop-note").textContent = "It is checked automatically after upload";
+    $("drop-note").textContent = "Limits and collisions are checked after upload";
     let data = {};
     try { data = JSON.parse(request.responseText); } catch { /* handled below */ }
-    if (request.status === 200) { selected = data.id; renderFiles(); if (location.hash === "#/simulation") toast(`Saved to Files as ${data.name}`); }
+    if (request.status === 200) { uploads.add(data.id); selected = data.id; renderFiles(); checkUploads(); if (location.hash === "#/simulation") toast(`Saved to Files as ${data.name}`); }
     else toast(typeof data.detail === "string" ? data.detail : "The upload failed");
   };
   request.send(file);
@@ -535,8 +609,6 @@ function renderDuet() {
 }
 
 // --- dialogs ---------------------------------------------------------------------
-const check = (text) => h("label", {}, h("input", { type: "checkbox", required: true }), " ", text);
-
 function loginDialog() {
   closeDialog();
   const dialog = $("dialog");
@@ -566,16 +638,22 @@ function loginDialog() {
 $("stop").onclick = async () => {
   closeDialog();
   if (await act("stop")) toast("Stop sent"); };
-$("home-all").onclick = async () => {
+const homeAll = async () => {
   if (await ask("Home all axes?", ["All axes will move. Make sure the machine is clear."], "Home all")) act("home", { axes: [] });
 };
+$("home-all").onclick = homeAll;
 
-// The 3D page is large, so it loads the first time it is opened.
+const print = createPrint($("print"), {
+  toast, call, get: read, time, home: homeAll, checkCollisions, hits: hitList,
+  state: () => state, files: () => files, checking: () => checking, progress: () => checked,
+  part: (file) => { part.show(file); return part.element; },
+});
+
+// The 3D page is large, so it loads the first time it is needed.
 let simulation = null;
-let simulationLoading = false;
-async function showSimulation(visible) {
-  if (visible && !simulation && !simulationLoading) {
-    simulationLoading = true;
+let simulationLoading = null;
+function loadSimulation() {
+  return (simulationLoading ??= (async () => {
     $("simulation").replaceChildren(h("div", { className: "empty", role: "status" }, "Loading the 3D model"));
     try {
       const { createSimulation } = await import("./sim/sim.js");
@@ -593,9 +671,13 @@ async function showSimulation(visible) {
     } catch (e) {
       console.error(e);
       $("simulation").replaceChildren(h("div", { className: "empty" }, `The 3D view could not start: ${e.message}`));
+      simulationLoading = null;   // opening the page again tries again
     }
-    simulationLoading = false;
-  }
+    return simulation;
+  })());
+}
+async function showSimulation(visible) {
+  if (visible) await loadSimulation();
   simulation?.show(!$("simulation").hidden);
 }
 
@@ -603,11 +685,18 @@ const camera = createCamera($("camera"), $("show-camera"));
 const PAGES = ["control", "files", "history", "simulation", "log", "system"];
 function route() {
   const page = PAGES.find((p) => location.hash === `#/${p}`) ?? "control";
-  for (const id of PAGES) $(id).hidden = id !== page;
-  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.hash === `#/${page}`));
-  showSimulation(page === "simulation");
-  camera.show(page === "control");
+  const printing = location.hash.match(/^#\/print\/(\w+)$/)?.[1] ?? null;
+  $("print").hidden = !printing;
+  for (const id of PAGES) $(id).hidden = printing || id !== page;
+  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.hash === `#/${printing ? "files" : page}`));
+  document.querySelector("nav a.active").scrollIntoView({ block: "nearest", inline: "nearest" });
+  $("more").classList.remove("open");
+  print.open(printing);
+  renderDetail();
+  showSimulation(!printing && page === "simulation");
+  camera.show(!printing && page === "control");
 }
+$("menu").onclick = () => $("menu").setAttribute("aria-expanded", $("more").classList.toggle("open"));
 addEventListener("hashchange", () => { route(); scrollTo(0, 0); });
 route();
 connect();

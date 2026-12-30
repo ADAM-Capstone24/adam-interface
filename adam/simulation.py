@@ -52,6 +52,8 @@ def model_limits() -> dict[str, list[float]]:
 
 
 class CalibrationStore:
+    kind = Calibration
+
     def __init__(self, data: Path):
         self.path = data / "calibration.json"
 

@@ -7,6 +7,7 @@
 import { shiftOf } from "./collide.js";
 
 export const GRID = 0.5;     // mm
+const REST = 25;             // mm: pairs with more free space than this are looked at together, now and then
 const GRAZE = 0.3;           // overlaps that a shift this small undoes do not count
 const LEAF = 4;              // triangles per box at the bottom of a tree
 
@@ -244,14 +245,24 @@ export function createTracker(list) {
   const [ga, gb] = [0, 1].map((k) => Uint8Array.from(list, (p) => p[k].moves));
   const hits = new Set();
   let last = null;
+  let active = null;   // the pairs with less than REST to go; the others are looked at when that much may be used up
+  let spent = 0;
+  const all = Uint32Array.from({ length: n }, (_, i) => i);
   return {
     hits, list,
     /** Go to a position; `hits` then holds the pairs that collide there.
      *  `began(pair)` is called for each new one. */
     go(s, began) {
-      if (last) for (let g = 1; g < moved.length; g++) moved[g] += Math.max(Math.abs(s[g * 3] - last[g * 3]), Math.abs(s[g * 3 + 1] - last[g * 3 + 1]), Math.abs(s[g * 3 + 2] - last[g * 3 + 2]));
+      let most = 0;
+      if (last) for (let g = 1; g < moved.length; g++) {
+        const step = Math.max(Math.abs(s[g * 3] - last[g * 3]), Math.abs(s[g * 3 + 1] - last[g * 3 + 1]), Math.abs(s[g * 3 + 2] - last[g * 3 + 2]));
+        moved[g] += step;
+        if (step > most) most = step;
+      }
       last = s;
-      for (let i = 0; i < n; i++) {
+      spent += 2 * most;   // both parts of a pair can move
+      const every = !active || spent >= REST;
+      for (const i of every ? all : active) {
         const now = moved[ga[i]] + moved[gb[i]];
         if (now < wait[i] - 1e-6) continue;
         const [a, b] = list[i];
@@ -264,12 +275,17 @@ export function createTracker(list) {
           wait[i] = now + Math.max(free - GRID, 0);
         }
       }
+      if (every) {
+        active = all.filter((i) => wait[i] - moved[ga[i]] - moved[gb[i]] < REST);
+        spent = 0;
+      }
     },
     /** The part of a move, 0 to 1, that is free of any need to look. `rate` is
      *  how far each group goes in the whole move. */
     free(rate) {
-      let part = 1;
-      for (let i = 0; i < n; i++) {
+      const most = 2 * Math.max(...rate);
+      let part = most ? Math.min(1, (REST - spent) / most) : 1;
+      for (const i of active) {
         const speed = rate[ga[i]] + rate[gb[i]];
         if (speed) part = Math.min(part, (wait[i] - moved[ga[i]] - moved[gb[i]]) / speed);
       }
@@ -287,12 +303,18 @@ export function* walk(run, toOffset, list, found) {
     low[i % 6] = Math.min(low[i % 6], run.points[i]);
     high[i % 6] = Math.max(high[i % 6], run.points[i]);
   }
-  const [l, m] = [shifts(toOffset(low)), shifts(toOffset(high))];
-  const near = list.filter(([a, b]) => [0, 1, 2].every((k) => {
+  yield* follow(run, toOffset, createTracker(within(list, shifts(toOffset(low)), shifts(toOffset(high)))), found);
+}
+
+/** The pairs that can meet at all while every group stays between two positions. */
+function within(list, l, m) {
+  return list.filter(([a, b]) => [0, 1, 2].every((k) => {
     const [p, q, u, v] = [a.tree.boxes, b.tree.boxes, a.moves * 3 + k, b.moves * 3 + k];
     return p[k] + a.at[k] + l[u] <= q[k + 3] + b.at[k] + m[v] + 1 && q[k] + b.at[k] + l[v] <= p[k + 3] + a.at[k] + m[u] + 1;
   }));
-  const tracker = createTracker(near);
+}
+
+function* follow(run, toOffset, tracker, found) {
   const at = (i) => shifts(toOffset([...run.points.subarray(i * 6, i * 6 + 6)]));
   const total = run.times.length;
   let from = at(0);
@@ -321,4 +343,77 @@ export function* walk(run, toOffset, list, found) {
     from = to;
     if (i % 64 === 0) yield i / total;
   }
+}
+
+/** Follows positions that arrive in parts, for files of any length. `hits` maps
+ *  each pair that collides to the first place.
+ *  The two tools work closer together than GRID, so they are tested without
+ *  rounding: `tips` gives the ball at the end of each, {x, y, z, r}, as an offset
+ *  from the pose. All positions have to be between the poses `low` and `high`.
+ *  `gap` is the smallest space there was between those balls. */
+export function createWalker(everything, toOffset, tips, [low, high]) {
+  const all = within(everything, shifts(toOffset(low)), shifts(toOffset(high)));
+  const tools = (p) => p[0].group === "top_tool" && p[1].group === "bottom_tool";
+  const facing = all.filter(tools);
+  const tracker = createTracker(all.filter((p) => !tools(p)));
+  const hits = new Map();
+  const gap = { mm: Infinity, line: 0 };
+  const add = [tips.top.x - tips.bottom.x, tips.top.y - tips.bottom.y, tips.top.z - tips.bottom.z];
+  const radii = tips.top.r + tips.bottom.r;
+  const between = (pose) => [0, 1, 2].map((k) => pose[k] - pose[k + 3] + add[k]);
+  let last = null;   // { pose, moved, apart } where the previous part ended
+  const hit = (pair, line, pose, where) => {
+    const known = hits.get(pair);
+    if (known) known.count++;
+    else hits.set(pair, { a: pair[0], b: pair[1], where, line, pose: pose(), count: 1 });
+  };
+  const visit = (s, line, pose) => tracker.go(s, (pair) => hit(pair, line, pose, contact(pair, s)));
+
+  /** Balls first, along the whole move at once. The rods only need a look when the
+   *  bottom tip is higher than the top one: otherwise a level plane parts them. */
+  function face(from, to, line, at) {
+    const way = to.map((v, k) => v - from[k]);
+    const square = way.reduce((n, v) => n + v * v, 0);
+    const part = square ? Math.min(1, Math.max(0, -from.reduce((n, v, k) => n + v * way[k], 0) / square)) : 0;
+    const mm = Math.hypot(...from.map((v, k) => v + way[k] * part)) - radii;
+    if (mm < gap.mm) { gap.mm = mm; gap.line = line; }
+    if (mm < 0) return facing.forEach((p) => hit(p, line, () => at(part), null));
+    if (Math.min(from[2], to[2]) >= radii || !facing.length) return;
+    const steps = Math.max(1, Math.ceil(Math.sqrt(square) / GRID));
+    for (let i = 0; i <= steps; i++) {
+      const s = shifts(toOffset(at(i / steps)));
+      for (const p of facing) {
+        if (hits.has(p)) continue;
+        const d = [0, 1, 2].map((k) => s[p[1].moves * 3 + k] + p[1].at[k] - s[p[0].moves * 3 + k] - p[0].at[k]);
+        if (distance(p[0].tree, p[1].tree, ...d) < 0) hit(p, line, () => at(i / steps), null);
+      }
+    }
+  }
+
+  return {
+    hits, gap,
+    feed(points, lines) {
+      for (let i = 0; i < lines.length; i++) {
+        const pose = points.slice(i * 6, i * 6 + 6);
+        if (pose.some((v, k) => v < low[k] - 0.01 || v > high[k] + 0.01)) throw new Error(`Line ${lines[i]} goes outside the range found by the file check`);
+        const to = shifts(toOffset(pose));
+        const apart = between(pose);
+        const from = last?.moved;
+        const start = last?.pose ?? pose;
+        const at = (part) => start.map((v, k) => v + (pose[k] - v) * part);
+        face(last?.apart ?? apart, apart, lines[i], at);
+        if (!from) visit(to, lines[i], () => pose);
+        else {
+          const rate = GROUPS.map((_, g) => Math.max(Math.abs(to[g * 3] - from[g * 3]), Math.abs(to[g * 3 + 1] - from[g * 3 + 1]), Math.abs(to[g * 3 + 2] - from[g * 3 + 2])));
+          const length = Math.max(...rate);
+          let done = 0;
+          while (length && done < 1) {
+            done = Math.min(1, done + Math.max(tracker.free(rate), GRID / length));
+            visit(done === 1 ? to : from.map((v, k) => v + (to[k] - v) * done), lines[i], () => at(done));
+          }
+        }
+        last = { pose, moved: to, apart };
+      }
+    },
+  };
 }

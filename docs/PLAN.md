@@ -31,6 +31,11 @@ HMI touchscreen ---/                          |                                 
 | 16 | Everything stored is forced onto the card before it counts as saved, and an update cut off by a power loss is undone at the next start | Owner's request of 2026-12-29. The owner does not want a backup option |
 | 17 | The Duet is searched for and chosen on the System page, never connected to on its own. The choice is in `duet-link.json`, with the board's unique ID | It moves a machine, so a person decides. The service cannot write the settings file; whichever was changed last counts |
 | 18 | Camera: a USB camera that makes JPEG pictures itself, read with `v4l2-ctl`, passed on over a WebSocket where the page asks for each picture | Nothing is encoded on the Pi, slow viewers skip pictures, and a frozen picture is noticed. No full screen button, because Stop must stay visible |
+| 19 | The collision check before a print runs in the operator's browser; the Pi keeps the result and refuses a print without a clear, current one | The owner made it mandatory (2026-12-29). The Pi has no Node, and Python is far too slow for a long file. A result counts only for that file, that setup (sheet, tools, calibration, Duet offsets and travel, model and code version) and a start from where the tools are, to 0.5 mm. The Pi cannot verify the geometry itself: somebody with the operator password could send a false result. Collisions cannot be overridden |
+| 20 | Sheet and tools are one setup, used by the Simulation page and the page before a print (`setup.json` and the tools in `calibration.json`) | The owner wants the machine, the simulation and the G-code compared before a print. One copy cannot disagree with itself |
+| 21 | A file's main picture is the formed sheet, worked out from the tool path during the file check | Owner's request of 2026-12-29. The G-code is always there, a CAD file of the part is not. It shows no springback, thinning or tip radius |
+| 22 | One photo at the start and one at the end of a print, for the newest 300 prints | Wanted by the owner if it stays light: about 100 MB at most, and the camera runs for a few seconds only |
+| 23 | One page width, side margin and set of control sizes for every page (top of `style.css`) | The owner asked for a more professional look (2026-12-29); pages used to jump sideways between tabs |
 
 ## The link with the Duet
 - The Pi starts every exchange over HTTP; the Duet never calls the Pi. The Pi asks for the state every 0.4 s while a page is open or a job runs, otherwise every 2 s, and sends commands and files over the same link.
@@ -56,7 +61,7 @@ HMI touchscreen ---/                          |                                 
 1. Parse: units, positioning mode, unknown or disallowed commands
 2. Every move inside axis limits, feed rates within limits
 3. Top/bottom tool relationship: minimum gap versus sheet thickness
-4. Tool, gantry, clamp and frame collisions (needs CAD dimensions)
+4. Tool, gantry, clamp and frame collisions: done in the browser, required before a print (decision 19). The smallest space between the tips is shown next to the sheet thickness, as a hint only, since the space on a steep wall is smaller than the sheet
 
 Results are pass / warning / blocked, with line numbers. A check applies to one exact file (hash) and config version.
 
@@ -69,8 +74,9 @@ Results are pass / warning / blocked, with line numbers. A check applies to one 
 6. **Digital twin** (see below)
    1. **3D view, Sandbox and live view: first version done**, with the owner's CAD, a collision test in the browser and per-machine calibration (`docs/SIMULATION.md`)
    2. **Tools tab:** list of tools and which one is fitted on each side. The Simulation page has its own simple tool choice for now
-   3. **Collision check** in the file check on the Pi, and tool gap (check 3)
-   4. The real calibration values, once the machine is measured
+   3. **Collision check before a print: done**, with the setup page (`#/print/<file>`). Tried with the simulated Duet only. Tool gap (check 3) is shown but does not block
+   4. **Measured by the machine:** later the machine measures sheet thickness and positions before a print and saves them on the Duet, as globals or a file. The Pi then reads them and the setup page compares them, in place of the boxes an operator ticks now
+   5. The real calibration values, once the machine is measured
 7. **Camera: built**, on demand and with its own viewer limit. Tested with a pretend camera only; no real USB camera yet
 8. **Load recording per job** (live values already show if the Duet reports them)
 9. **Commissioning** on the real machine, late January 2027
@@ -84,7 +90,7 @@ Results are pass / warning / blocked, with line numbers. A check applies to one 
 ## Digital twin
 One model, three uses. The model and G-code reader are shared, so the three cannot disagree.
 
-- **Before a print:** the collision check runs on the Pi as part of the file check, because a browser could be bypassed. It uses simplified solid shapes made from the CAD, since testing full CAD against millions of moves is too slow on a Pi. The 3D view shows where a problem is.
+- **Before a print:** every upload is checked for collisions in the browser that uploaded it, and again from the machine's position on the page before a print. The Pi enforces the result (decision 19). **Show** opens the simulator at the exact place.
 - **During a print:** the view follows the positions the Duet reports, about twice a second, smoothed in between. It runs roughly half a second behind and shows reported, not measured, positions.
 - **Sandbox:** runs wholly in the browser. It never sends anything to the machine and needs no login or control. The only way out is saving to Files, where the normal check applies.
 
@@ -131,7 +137,7 @@ Depth steps of 25 microns over 80 mm are 3,200 loops. At 0.6-1.2 m per loop and 
 1. Sensor PCB: does its output go to the Duet or the Pi, and as what signal? Display only, or stop on overload?
 2. Do both tools run from one G-code file with X Y Z U V W on shared lines? Files using separate motion systems (M596/M606) are currently blocked.
 3. What does the E-stop cut?
-4. A sample file from the slicer, to test the checker against.
+4. A sample file from the slicer, to test the checker against. If it names the tool radius or sheet thickness in comments, the setup page can compare them.
 5. RRF version, expansion board model, and `config.g` when it exists.
 6. Real travel limits and feed limits. Axis directions are settled (see `CONTEXT.md`); the CAD is `ADAM_SIM.sc` on the owner's computer.
 7. Calibration station: which parts are missing, which points the tools touch, and how its sensors are read.

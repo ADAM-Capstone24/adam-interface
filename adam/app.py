@@ -9,6 +9,7 @@ import time
 import zlib
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -21,6 +22,7 @@ from .control import Control, Refused
 from .duet import Duet, DuetError
 from .homing import MAX_CHARS, NAMES, HomingError, HomingStore, Script
 from .library import EXTENSIONS, Library, safe_name
+from .prepare import Preparation, Result, Setup
 from .simulation import Calibration, CalibrationError, CalibrationStore
 from .updates import UpdateError, Updates
 
@@ -81,6 +83,7 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
     updates = app_updates or Updates(data)
     calibration = CalibrationStore(data)
     homing = HomingStore(data)
+    preparation = Preparation(data, calibration, cfg["motion"]["max_feed"])
     camera = camera or Camera(cfg["camera"])
     camera_limit = cfg["camera"]["max_viewers"]
     searching = asyncio.Lock()
@@ -96,6 +99,19 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
         duet = Duet(cfg["duet"]["url"], cfg["duet"]["password"], transport, board=cfg["duet"].get("id"))
         control = Control(cfg, duet, library, demo)
         app.state.library, app.state.control, app.state.camera = library, control, camera
+        async def photograph(run_id: int, moment: str):
+            picture = await camera.photo()
+            if picture:
+                library.add_photo(run_id, moment, picture)
+
+        def on_run(run_id: int, moment: str):
+            task = asyncio.create_task(photograph(run_id, moment))
+            library.tasks.add(task)
+            task.add_done_callback(library.tasks.discard)
+
+        library.on_run = on_run
+        library.basis_key = lambda: basis()["key"]
+        control.setup_checks = lambda file: preparation.checks(basis(), file["collision"], control.positions())
         control.is_updating = lambda: updates.running
         library.recheck_outdated()
         poller = asyncio.create_task(control.run(viewers))
@@ -163,6 +179,9 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
 
     def library() -> Library:
         return app.state.library
+
+    def basis() -> dict:
+        return preparation.basis(control().values.get("axes"))
 
     # --- session -------------------------------------------------------------
     @app.post("/api/login")
@@ -365,6 +384,21 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
         # The page adds the check version to the address, so this never goes stale.
         return FileResponse(path, headers={"Cache-Control": "max-age=31536000, immutable"})
 
+    @app.get("/api/files/{file_id}/part")
+    async def part(file_id: str):
+        path = library().part(find(file_id)["id"])
+        if not path.exists():
+            raise HTTPException(404, "This file does not form the sheet")
+        return FileResponse(path, media_type="application/octet-stream",
+                            headers={"Content-Encoding": "gzip", "Cache-Control": "max-age=31536000, immutable"})
+
+    @app.get("/api/runs/{run_id}/{moment}.jpg")
+    async def photo(run_id: int, moment: Literal["start", "end"]):
+        path = library().photo(run_id, moment)
+        if not path.exists():
+            raise HTTPException(404, "No photo")
+        return FileResponse(path, headers={"Cache-Control": "max-age=31536000, immutable"})
+
     @app.get("/api/files/{file_id}/content")
     async def content(file_id: str):
         find(file_id)
@@ -379,6 +413,36 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
         library().delete(file_id)
         library().log(me["name"], f"Deleted {file['name']}")
         return {}
+
+    # --- before a print --------------------------------------------------------
+    @app.get("/api/basis")
+    async def read_basis():
+        """What a collision check has to be made with."""
+        return {**basis(), "positions": control().positions(),
+                "choices": {"radii": preparation.radii, "stickout": preparation.stickout}}
+
+    @app.post("/api/setup")
+    async def write_setup(body: Setup, me=Operator):
+        preparation.write(body)
+        s, t = body.sheet, body.tools
+        library().log(me["name"], f"Set up a {s.width:g} x {s.depth:g} x {s.thickness:g} mm sheet, top tool "
+                                  f"{t.top.stickout:g} mm out, bottom tool {t.bottom.stickout:g} mm out")
+        return await read_basis()
+
+    @app.post("/api/files/{file_id}/collisions")
+    async def collisions(file_id: str, body: Result, me=Operator):
+        file = find(file_id)
+        if not file["report"]:
+            raise Refused("The file is still being checked")
+        if body.key != basis()["key"]:
+            raise Refused("The setup changed during the collision check. Check again")
+        library().set_collision(file_id, body.model_dump(), me["name"])
+        library().log(me["name"], f"Checked {file['name']} for collisions: {len(body.hits) or 'none'} found")
+        return find(file_id)
+
+    @app.get("/api/files/{file_id}/ready")
+    async def ready(file_id: str):
+        return control().ready_checks(find(file_id))
 
     @app.post("/api/files/{file_id}/start")
     async def start(file_id: str, body: Start, me=Operator):

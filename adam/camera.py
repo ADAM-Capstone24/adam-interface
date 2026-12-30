@@ -91,6 +91,21 @@ class Camera:
                 raise RuntimeError(self.error or "The camera was switched off")
             return self.number, self.picture
 
+    async def photo(self) -> bytes | None:
+        """One picture, or None without a working camera. The first ones after a camera
+        starts are too dark or too bright, so they are skipped."""
+        viewer = object()
+        self.join(viewer)
+        try:
+            async with asyncio.timeout(8):
+                await self.next(0)
+                await asyncio.sleep(1.5)
+                return (await self.next(self.number))[1]
+        except (RuntimeError, TimeoutError):
+            return None
+        finally:
+            self.leave(viewer)
+
     async def close(self):
         if self.task:
             self.task.cancel()

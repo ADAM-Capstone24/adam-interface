@@ -46,6 +46,12 @@ class Rig:
             time.sleep(0.02)
         raise AssertionError(f"Timed out; state is {self.state}")
 
+    def cleared(self, file, hits=()):
+        """As the page does before a print: a collision check from where the tools are."""
+        basis = self.client.get("/api/basis").json()
+        start = [basis["positions"].get(a) or 0 for a in "XYZUVW"]
+        return self.post(f"/api/files/{file['id']}/collisions", key=basis["key"], start=start, gap=5, hits=list(hits))
+
     def upload(self, text, name="part.gcode"):
         r = self.client.post("/api/files", params={"name": name}, content=text, headers=HEADERS)
         assert r.status_code == 200, r.text

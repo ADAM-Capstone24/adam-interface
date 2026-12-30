@@ -58,7 +58,12 @@ Both gantries and tools against the frame, clamps, sheet edges, electrical box, 
 - Until the detailed model has loaded, simple boxes are used and the page says so.
 - Parts of one gantry that touch over the whole travel, such as a carriage on its rail, are ignored. So are the limit sensors inside a linear stage, because the CAD draws them overlapping with the tab that trips them. Any other contact counts.
 
-It does not cover the sheet being formed, springback, cables, lost steps, the clamp link plates and the thin limit sensor flags. It is separate from the file check, which still does not test collisions.
+It does not cover the sheet being formed, springback, cables, lost steps, the clamp link plates and the thin limit sensor flags. It is separate from the file check.
+
+## Collisions before a print
+A file is checked for collisions right after its upload, by the browser that uploaded it, and again on the page that **Print** opens, from where the tools are then. The clamps count as closed and the bar as pushed against the sheet. **Show** next to a collision opens the simulator at that place. The Pi refuses a print until the check is clear, and asks for a new one when the sheet, a tool, an offset or the start position changes. There is no way around a collision other than changing the file or the setup.
+
+The sheet and tools on the Simulation page are the same setup, so changing them there makes earlier checks outdated.
 
 ## Set it to match the real machine
 Open **Limits, offsets and calibration**, type what you measured and save. You need to be logged in.

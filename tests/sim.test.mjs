@@ -194,3 +194,15 @@ test("the Duet's speeds, accelerations and jerk set the timing", () => {
   near(go("G90\nM203 X600\nG1 X100 F3000").seconds, 10 + 0.1);   // set in the program itself
   near(go("G90\nG1 X100 F3000", {}).seconds, 2);
 });
+
+test("a whole file is followed in parts, and the space between the tips is measured along each move", async () => {
+  const { createWalker } = await import("../adam/web/sim/precise.js");
+  const tips = { top: { x: 0, y: 0, z: 3, r: 3 }, bottom: { x: 0, y: 0, z: -3, r: 3 } };
+  const reach = [[0, 0, -20, 0, 0, -20], [100, 100, 20, 100, 100, 20]];
+  const walker = createWalker([], (pose) => [...pose], tips, reach);
+  walker.feed(Float64Array.of(0, 50, 5, 50, 50, 0), [1]);
+  walker.feed(Float64Array.of(100, 50, 5, 50, 50, 0), [2]);   // passes over the bottom tip half way
+  assert.ok(Math.abs(walker.gap.mm - 5) < 1e-6);
+  assert.equal(walker.gap.line, 2);
+  assert.throws(() => walker.feed(Float64Array.of(200, 50, 5, 50, 50, 0), [3]), /Line 3/);
+});

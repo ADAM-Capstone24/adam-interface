@@ -83,3 +83,29 @@ def test_problems_are_explained(source, rig, text, reason):
     with rig.client.websocket_connect("/ws/camera") as ws:
         ws.send_text("next")
         assert reason in ws.receive_text()
+
+
+def test_photos_at_the_start_and_end_of_a_print(source, rig):
+    from test_app import GOOD
+    rig.ready()
+    file = rig.upload(GOOD + "G1 X10 F600\n")
+    rig.cleared(file)
+    assert rig.post(f"/api/files/{file['id']}/start").status_code == 200
+    library = rig.client.app.state.library
+    end = time.monotonic() + 12
+    while time.monotonic() < end and library.taken.get(1) != ["start", "end"]:
+        time.sleep(0.05)
+    assert library.recent_runs()[0]["photos"] == ["start", "end"]
+    assert rig.client.get("/api/runs/1/end.jpg").content.startswith(BARE)
+    assert rig.client.get("/api/runs/2/end.jpg").status_code == 404
+    assert not rig.client.app.state.camera.watching
+
+
+def test_only_the_newest_photos_are_kept(rig, monkeypatch):
+    from adam import library as stored
+    monkeypatch.setattr(stored, "PHOTOGRAPHED", 2)
+    library = rig.client.app.state.library
+    for run in (1, 2, 3):
+        library.add_photo(run, "start", b"x")
+    assert sorted(library.taken) == [2, 3]
+    assert not library.photo(1, "start").exists() and library.photo(3, "start").exists()

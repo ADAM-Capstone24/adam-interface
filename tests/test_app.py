@@ -1,3 +1,4 @@
+import time
 import json
 import pytest
 from starlette.websockets import WebSocketDisconnect
@@ -12,6 +13,8 @@ def test_viewer_sees_state_but_cannot_act(rig):
         state = ws.receive_json()["state"]
         assert [a["letter"] for a in state["axes"]] == list("XYZUVW")
         assert state["you"] == {"name": None, "control": False}
+        ws.close()
+        time.sleep(0.2)   # leaving at once cancels the page's task in the test client
     for path in ("control/take", "jog", "home", "reset", "job/pause", "files/x/start"):
         body = {"axis": "X", "distance": 1, "feed": 100} if path == "jog" else {}
         assert rig.post(f"/api/{path}", **body).status_code == 401
@@ -79,8 +82,10 @@ def test_run_a_job(rig):
     rig.ready()
     file = rig.upload(GOOD)
     assert file["report"]["result"] == "pass"
+    rig.cleared(file)
     assert rig.post(f"/api/files/{file['id']}/start").status_code == 200
     # A second start or a jog must not slip in while the first is being sent.
+    rig.cleared(file)
     assert rig.post(f"/api/files/{file['id']}/start").status_code == 409
     assert rig.post("/api/jog", axis="X", distance=1, feed=100).status_code == 409
     rig.wait(lambda s: s["last_job"] and s["status"] == "idle")
@@ -90,6 +95,7 @@ def test_run_a_job(rig):
 def test_pause_resume_cancel(rig):
     rig.ready()
     file = rig.upload(LONG)
+    rig.cleared(file)
     rig.post(f"/api/files/{file['id']}/start")
     rig.wait(lambda s: s["status"] == "processing")
     assert rig.post("/api/job/cancel").status_code == 409
@@ -109,6 +115,7 @@ def test_blocked_and_unhomed_jobs_do_not_start(rig):
     rig.post("/api/control/take")
     good, bad = rig.upload(GOOD), rig.upload("G90\nG21\nG1 X900 F100\n")
     warn = rig.upload("G1 X5 F100\n")
+    rig.cleared(good)
     assert "Home all" in rig.post(f"/api/files/{good['id']}/start").json()["detail"]
     rig.ready()
     assert "did not pass" in rig.post(f"/api/files/{bad['id']}/start", accept_warnings=True).json()["detail"]
@@ -121,12 +128,14 @@ def test_duet_limits_override_the_config(rig):
     file = rig.upload(GOOD)
     rig.machine.axes = [{**a, "max": 3} if a["letter"] == "X" else a for a in rig.machine.axes]
     rig.wait(lambda s: s["axes"][0]["max"] == 3)
+    rig.cleared(file)
     assert "range set on the Duet" in rig.post(f"/api/files/{file['id']}/start").json()["detail"]
 
 
 def test_stop_by_a_viewer_then_reset(rig):
     rig.ready()
     file = rig.upload(LONG)
+    rig.cleared(file)
     rig.post(f"/api/files/{file['id']}/start")
     rig.wait(lambda s: s["status"] == "processing")
     token = dict(rig.client.cookies)
@@ -152,6 +161,7 @@ def test_stop_during_upload_prevents_start(rig, monkeypatch):
         await asyncio.sleep(0.5)
 
     monkeypatch.setattr(duet, "upload", slow)
+    rig.cleared(file)
     rig.post(f"/api/files/{file['id']}/start")
     rig.post("/api/stop")
     rig.wait(lambda s: s["transfer"] is None)
@@ -168,11 +178,14 @@ def finished(rig, count):
 
 def test_history_records_how_each_print_ended(rig):
     rig.ready()
-    short, long = rig.upload(GOOD, "short.gcode"), rig.upload(LONG, "long.gcode")
+    # Longer than the time between two polls, so that the page surely sees it run
+    short, long = rig.upload(GOOD + "G1 X10 F600\n", "short.gcode"), rig.upload(LONG, "long.gcode")
+    rig.cleared(short)
     rig.post(f"/api/files/{short['id']}/start")
     finished(rig, 1)
     rig.client.app.state.control.hold_until = 0
-    rig.post(f"/api/files/{long['id']}/start")
+    rig.cleared(long)
+    assert rig.post(f"/api/files/{long['id']}/start").status_code == 200
     rig.wait(lambda s: s["status"] == "processing")
     rig.post("/api/job/pause")
     rig.wait(lambda s: s["status"] == "paused")
@@ -180,7 +193,8 @@ def test_history_records_how_each_print_ended(rig):
     finished(rig, 2)
     rig.wait(lambda s: s["status"] == "idle")
     rig.client.app.state.control.hold_until = 0
-    rig.post(f"/api/files/{long['id']}/start")
+    rig.cleared(long)
+    assert rig.post(f"/api/files/{long['id']}/start").status_code == 200
     rig.wait(lambda s: s["status"] == "processing")
     rig.post("/api/stop")
     finished(rig, 3)
@@ -239,6 +253,7 @@ def test_update_needs_control_and_an_idle_machine(rig, tmp_path):
     assert rig.post("/api/update/start").json()["detail"] == "Take control first"
     rig.ready()
     file = rig.upload(LONG)
+    rig.cleared(file)
     rig.post(f"/api/files/{file['id']}/start")
     rig.wait(lambda s: s["status"] == "processing")
     assert rig.post("/api/update/start").status_code == 409
@@ -281,3 +296,50 @@ def test_a_changed_config_is_noticed_before_the_duet_restarts(rig):
     assert values["axes"]["X"]["speed"] == 6000   # still active
     rig.machine.command("M999")
     rig.wait(lambda s: s["duet"]["axes"]["X"]["speed"] == 2400)
+
+
+def test_a_print_needs_a_clear_collision_check(rig):
+    rig.ready()
+    file = rig.upload(LONG)
+    start = lambda: rig.post(f"/api/files/{file['id']}/start")
+    refused = lambda text: (r := start()).status_code == 409 and text in r.json()["detail"]
+    assert refused("Not checked with this setup")
+    assert rig.cleared(file, [{"text": "top tool hits clamp 05", "line": 4, "pose": [0] * 6}]).status_code == 200
+    assert refused("1 collision found")
+    assert rig.cleared(file).json()["collision"]["hits"] == []
+    # Another sheet makes the result worthless
+    setup = {"sheet": {"width": 450, "depth": 450, "thickness": 1.5},
+             "tools": {"top": {"stickout": 94.4, "tip_radius": 3}, "bottom": {"stickout": 94.4, "tip_radius": 3}}}
+    assert rig.post("/api/setup", **setup).status_code == 200
+    assert refused("Not checked with this setup")
+    # So does another place to start from
+    rig.cleared(file)
+    assert rig.post("/api/jog", axis="X", distance=10, feed=3000).status_code == 200
+    rig.wait(lambda s: s["status"] == "idle" and s["axes"][0]["position"] == 10)
+    rig.client.app.state.control.jog_end = 0
+    assert refused("where the tools are now")
+    rig.cleared(file)
+    assert all(c["ok"] for c in rig.client.get(f"/api/files/{file['id']}/ready").json())
+    assert start().status_code == 200
+
+
+def test_a_print_needs_tools_that_match_the_duet(rig):
+    rig.ready()
+    file = rig.upload(GOOD)
+    setup = {"sheet": {"width": 450, "depth": 450, "thickness": 1},
+             "tools": {"top": {"stickout": 100, "tip_radius": 3}, "bottom": {"stickout": 94.4, "tip_radius": 3}}}
+    rig.post("/api/setup", **setup)
+    rig.cleared(file)
+    r = rig.post(f"/api/files/{file['id']}/start")
+    assert r.status_code == 409 and "5.6 mm lower" in r.json()["detail"]
+    setup["sheet"]["thickness"] = 9
+    assert rig.post("/api/setup", **setup).status_code == 422
+
+
+def test_collision_results_need_a_login_and_the_current_setup(rig):
+    rig.ready()
+    file = rig.upload(GOOD)
+    r = rig.post(f"/api/files/{file['id']}/collisions", key="old", start=[0] * 6, hits=[])
+    assert r.status_code == 409
+    rig.post("/api/logout")
+    assert rig.cleared(file).status_code == 401

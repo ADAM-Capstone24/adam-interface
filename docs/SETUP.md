@@ -73,7 +73,9 @@ max = 295
 ## 6. Camera (optional)
 Plug a USB camera into the Pi and open the Control page. Nothing has to be set up. The camera must support MJPEG, as nearly all USB webcams do; the ribbon-cable Pi cameras are not supported.
 
-It is on only while someone has the Control page open, and anyone on the network can watch, as with the rest of the page. Four people can watch at once (`max_viewers`); people who are logged in are never refused. Size and speed are under `[camera]` in the settings; the defaults are in `config/machine.toml`. If the picture stutters over Wi-Fi, lower them or connect the Pi by cable.
+It is on only while someone has the Control page open, and anyone on the network can watch, as with the rest of the page. Four people can watch at once (`max_viewers`); people who are logged in are never refused. Size and speed are under `[camera]` in the settings; the defaults are in `config/machine.toml`. The picture is passed on as it comes, so a larger one costs the Pi little but the network a lot: 1920 x 1080 at 15 pictures a second takes roughly 30 Mbit/s for each person watching. Keep the default 1280 x 720 on Wi-Fi, and use 1080p only with the Pi on a cable.
+
+The camera also takes one photo at the start and one at the end of each print, shown under History. Photos of the newest 300 prints are kept.
 
 ## Update a machine
 On the machine's web page, log in, take control, and open **System > Check for updates > Update now**. The Pi downloads the new version from GitHub, so the router needs internet access at that moment.
@@ -115,4 +117,4 @@ Use the update command only between jobs. Unlike the button, it does not check w
 |---|---|
 | `/opt/adam-interface` | The software. Replaced by updates; do not edit |
 | `/etc/adam-interface/local.toml` | This machine's settings |
-| `/var/lib/adam-interface` | Uploaded files, log, password (stored as a hash) and `calibration.json` for the 3D model |
+| `/var/lib/adam-interface` | Uploaded files, photos, log, `setup.json` (sheet), password (stored as a hash) and `calibration.json` for the 3D model |
