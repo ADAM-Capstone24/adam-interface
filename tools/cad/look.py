@@ -8,6 +8,7 @@ import json
 import re
 import struct
 from collections import defaultdict
+from pathlib import Path
 
 import numpy as np
 
@@ -37,32 +38,85 @@ def linear(color):
     return [((c / 255 + 0.055) / 1.055) ** 2.4 if c > 10 else c / 3294.6 for c in bytes.fromhex(color[1:])]
 
 
-def outline(points, corners, angle):
-    """The lines a CAD program draws: sharp corners and open borders of one part."""
+class RealShapes:
+    """ADAM_SIM.sc has some parts filled or simplified, so that they are solid for
+    simulation. real_shapes.npz keeps their true shapes, taken from the original
+    CAD, in the same part coordinates. Frame bars are plain bars in ADAM_SIM.sc and
+    get the real slotted profile, stretched to the length of the bar."""
+
+    def __init__(self, sections):
+        data = np.load(Path(__file__).with_name("real_shapes.npz"))
+        self.shapes = {n[:-2]: (data[n].astype(float), data[n[:-2] + "|n"] / 127, data[n[:-2] + "|t"].ravel().astype(np.int64))
+                       for n in data.files if n.endswith("|p")}
+        # Volume of the simplified part: tells whether it was edited in the CAD since.
+        self.volume = {n[:-2]: float(data[n]) for n in data.files if n.endswith("|v")}
+        self.sections, self.used, self.changed = sections, 0, set()
+
+    def __call__(self, name, points, normals, corners):
+        low, high = points.min(0), points.max(0)
+        if name in self.shapes:
+            real = self.shapes[name]
+            size = real[0].max(0) - real[0].min(0)
+            a, b, c = points[corners.reshape(-1, 3)].transpose(1, 0, 2)
+            volume = (a * np.cross(b, c)).sum() / 6
+            same = abs(volume - self.volume[name]) < 0.01 * self.volume[name]
+            # The carriages' real shape is up to 9 mm larger: grease nipples and a sensor tab.
+            if same and (np.abs((high - low) - size) < 16).all() and (np.abs((low + high - real[0].min(0) - real[0].max(0)) / 2) < 5).all():
+                self.used += 1
+                return real
+            self.changed.add(name)
+        if len(corners) == 36:              # twelve triangles: a plain bar
+            size = high - low
+            order = np.argsort(size, kind="stable")
+            for shape, section in self.sections.items():
+                if size[order[2]] > 150 and np.allclose(size[order[:2]], section, atol=0.1):
+                    return self.bar(shape, low, high, order)
+        return points, normals, corners
+
+    def bar(self, shape, low, high, order):
+        points, normals, corners = self.shapes[shape]
+        lo, hi = points.min(0), points.max(0)
+        source = np.argsort(hi - lo, kind="stable")
+        new, turned = np.empty_like(points), np.empty_like(normals)
+        for to, of in zip(order, source):
+            new[:, to] = low[to] + (points[:, of] - lo[of]) * (high[to] - low[to]) / (hi[of] - lo[of])
+            turned[:, to] = normals[:, of]
+        swap = np.zeros((3, 3))
+        swap[order, source] = 1
+        if np.linalg.det(swap) < 0:         # mirrored: keep the surfaces facing out
+            corners = corners.reshape(-1, 3)[:, ::-1].ravel()
+        self.used += 1
+        return new, turned, corners
+
+
+def outline(points, normals, corners, angle):
+    """The lines a CAD program draws: where two surfaces meet at an angle. It
+    compares surface directions, not triangles, so round surfaces get no lines."""
     _, first, same = np.unique(np.round(points, 3), axis=0, return_index=True, return_inverse=True)
-    t = same.ravel()[corners.ravel().astype(np.int64)].reshape(-1, 3)
-    t = t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])]
-    p = points[first]
-    n = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])
-    length = np.linalg.norm(n, axis=1)
-    t, n = t[length > 1e-9], n[length > 1e-9] / length[length > 1e-9][:, None]
-    edges = np.sort(np.vstack([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1)
-    faces = np.tile(np.arange(len(t)), 3)
-    order = np.lexsort((edges[:, 1], edges[:, 0]))
-    edges, faces = edges[order], faces[order]
-    start = np.flatnonzero(np.r_[True, (edges[1:] != edges[:-1]).any(axis=1)])
-    size = np.diff(np.r_[start, len(edges)])
+    own = corners.ravel().astype(np.int64).reshape(-1, 3)
+    t = same.ravel()[own]
+    good = (t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])
+    own, t = own[good], t[good]
+    ends = np.vstack([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])
+    vertex = np.vstack([own[:, [0, 1]], own[:, [1, 2]], own[:, [2, 0]]])
+    flip = ends[:, 0] > ends[:, 1]
+    ends[flip], vertex[flip] = ends[flip][:, ::-1], vertex[flip][:, ::-1]
+    order = np.lexsort((ends[:, 1], ends[:, 0]))
+    ends, vertex = ends[order], vertex[order]
+    start = np.flatnonzero(np.r_[True, (ends[1:] != ends[:-1]).any(axis=1)])
+    size = np.diff(np.r_[start, len(ends)])
     sharp = size != 2
     pair = start[size == 2]
-    sharp[size == 2] = (n[faces[pair]] * n[faces[pair + 1]]).sum(axis=1) < np.cos(np.radians(angle))
-    return p[edges[start[sharp]]].reshape(-1, 3)
+    turn = [(normals[vertex[pair, k]] * normals[vertex[pair + 1, k]]).sum(axis=1) for k in (0, 1)]
+    sharp[size == 2] = np.minimum(*turn) < np.cos(np.radians(angle))
+    return points[first][ends[start[sharp]]].reshape(-1, 3)
 
 
 def collect(raw, rules, is_station):
     """Reads SolidCraft's own GLB. Returns {(node, name prefix, colour): [points, normals, triangles]}."""
     gltf, data = read_glb(raw)
     look, merged, skipped = rules["look"], defaultdict(lambda: ([], [], [])), 0
-    lines = defaultdict(list)
+    lines, real = defaultdict(list), RealShapes(look["bar_sections"])
     for name in gltf.get("extensionsRequired", []):
         raise ValueError(f"unexpected glTF extension {name}")
 
@@ -92,37 +146,48 @@ def collect(raw, rules, is_station):
         node = gltf["nodes"][index]
         here = above @ matrix(node)
         if "mesh" in node and path and (where := target(node["name"], path)):
+            # A part can be stored in several pieces, one per colour: judge it as a whole.
+            points, normals, pieces, count = [], [], [], 0
             for p in gltf["meshes"][node["mesh"]]["primitives"]:
-                points = values(p["attributes"]["POSITION"]) @ here[:3, :3].T + here[:3, 3]
-                size = np.ptp(points, axis=0).max()
-                fine = re.search(look["small_parts_path"], "/".join(path))
-                if where[1] != "frame_cal" and (size < (look["small_parts_min_size"] if fine else look["min_size"])
-                                                or re.match(look["skip"], node["name"])):
-                    skipped += 1
-                    continue
+                points.append(values(p["attributes"]["POSITION"]))
+                normals.append(values(p["attributes"]["NORMAL"]))
+                pieces.append((p.get("material"), values(p["indices"]).ravel().astype(np.int64) + count))
+                count += len(points[-1])
+            corners = np.concatenate([c for _, c in pieces])
+            points, normals, shape = real(node["name"], np.vstack(points), np.vstack(normals), corners)
+            if shape is not corners:
+                pieces, corners = [(max(pieces, key=lambda x: len(x[1]))[0], shape)], shape
+            points, normals = points @ here[:3, :3].T + here[:3, 3], normals @ here[:3, :3].T
+            size = np.ptp(points, axis=0).max()
+            fine = re.search(look["small_parts_path"], "/".join(path))
+            if where[1] != "frame_cal" and (size < (look["small_parts_min_size"] if fine else look["min_size"])
+                                            or re.match(look["skip"], node["name"])):
+                skipped += 1
+            else:
+                lines[where].append(outline(points, normals, corners, look["line_angle"]))
                 group = path[0].rsplit(":", 1)[0]
-                color = linear(rules["groups"].get(group, rules["toggle"])["look"])
-                if "material" in p and re.search(look["own_color"], "/".join(path + [node["name"]])):
-                    color = gltf["materials"][p["material"]].get("pbrMetallicRoughness", {}).get("baseColorFactor", color)
-                key = where + (tuple(round(c, 2) for c in color[:3]),)
-                lists = merged[key]
-                first = sum(len(x) for x in lists[0])
-                lists[0].append(points)
-                lines[where].append(outline(points, values(p["indices"]), look["line_angle"]))
-                lists[1].append(values(p["attributes"]["NORMAL"]) @ here[:3, :3].T)
-                lists[2].append(values(p["indices"]).ravel().astype(np.int64) + first)
+                for material, corners in pieces:
+                    color = linear(rules["groups"].get(group, rules["toggle"])["look"])
+                    if material is not None and re.search(look["own_color"], "/".join(path + [node["name"]])):
+                        color = gltf["materials"][material].get("pbrMetallicRoughness", {}).get("baseColorFactor", color)
+                    lists = merged[where + (tuple(round(c, 2) for c in color[:3]),)]
+                    first = sum(len(x) for x in lists[0])
+                    used, corners = np.unique(corners, return_inverse=True)
+                    lists[0].append(points[used])
+                    lists[1].append(normals[used])
+                    lists[2].append(corners.ravel() + first)
         for child in node.get("children", []):
             walk(child, here, path + [node["name"]])
 
     root = gltf["nodes"][gltf["scenes"][0]["nodes"][0]]     # its transform only turns mm, Z up into metres, Y up
     for child in root["children"]:
         walk(child, np.eye(4), [])
-    return merged, lines, skipped
+    return merged, lines, skipped, real
 
 
 def write_look(raw, machine, out, rules, is_station):
     """`machine` is the glTF of machine.glb. The new file has the same nodes, without the boxes."""
-    merged, lines, skipped = collect(raw, rules, is_station)
+    merged, lines, skipped, real = collect(raw, rules, is_station)
     new = {"asset": {"version": "2.0", "generator": "ADAM export_sim.py"}, "scene": 0, "scenes": [{"nodes": [0]}],
            "nodes": [], "meshes": [], "materials": [], "accessors": [], "bufferViews": [], "buffers": []}
     index, pivot, data = {}, {}, bytearray()
@@ -199,4 +264,5 @@ def write_look(raw, machine, out, rules, is_station):
     out.write_bytes(struct.pack("<III", 0x46546C67, 2, 28 + len(text) + len(data))
                     + struct.pack("<II", len(text), 0x4E4F534A) + text
                     + struct.pack("<II", len(data), 0x004E4942) + bytes(data))
-    return {"triangles": triangles, "meshes": len(new["meshes"]), "skipped": skipped, "lines": segments}
+    return {"triangles": triangles, "meshes": len(new["meshes"]), "skipped": skipped, "lines": segments,
+            "real": real.used, "changed": sorted(real.changed)}

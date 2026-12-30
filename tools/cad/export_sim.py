@@ -517,6 +517,9 @@ def export(args, rules, kin, temp):
     print(f"Added automatically, no rule yet: {', '.join(report['automatic']) or 'none'}")
     print(f"Skipped as too small: {', '.join(sorted(set(report['skipped']))) or 'none'}")
     print(f"Detailed look: {look['triangles']} triangles and {look['lines']} lines in {look['meshes']} meshes, {look['skipped']} small parts left out")
+    print(f"Real shapes used for {look['real']} parts that are filled or simplified in the CAD")
+    for name in look["changed"]:
+        print(f"  {name} was changed in the CAD, so it is drawn as it is there")
     for file in sorted(args.out.glob("*.glb")):
         print(f"  {file.name}: {file.stat().st_size / 1024:.0f} KB")
     print(f"Written to {args.out}")

@@ -50,12 +50,13 @@ min_size = 15
 # a motion of their own.
 [look]
 line_angle = 25                    # degrees; corners sharper than this get an outline
+bar_sections = { bar_40x40 = [40, 40], bar_40x80 = [40, 80] }    # plain bars that get the real slotted profile
 own_color = 'Base-Plate-ASM|Duet|/[1-4]$'    # box contents and E-stop keep their CAD colour
 curve_tolerance = 0.5              # mm; smaller is rounder and heavier
-min_size = 10                      # mm, longest side
+min_size = 6                       # mm, longest side
 small_parts_path = 'Base-Plate-ASM|Duet'     # circuit boards and box contents
 small_parts_min_size = 20
-skip = 'PRT\d|Nut|M\d|0( \(|$)|OPEN_CASCADE|CONNECTOR_5MM|hole-cap|.*limit_flag'
+skip = 'PRT|OPEN_CASCADE|2EDG|CONNECTOR_5MM|Nut|0( \(|$)|.*limit_flag'    # connectors, cable gland nuts and small parts in the electrical box, and the thin sensor flags
 
 # Left out on purpose. "match" is tried on the part name, "path" on where it sits.
 [[ignore]]
