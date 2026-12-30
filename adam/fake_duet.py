@@ -25,12 +25,26 @@ for _a, _far, _back in (("X", -600, 5), ("Y", -800, 5), ("Z", 300, -5),
         f"G1 {_a}{_back} F3000\nG1 H1 {_a}{_far} F300\nG90\n")
 
 
+def config_g(axes: list[dict]) -> str:
+    def line(code, value):
+        return " ".join([code, *(f"{a['letter']}{value(a):g}" for a in axes)])
+    upright = "ZW"
+    return "\n".join([
+        "; config.g on the simulated Duet. Speeds and accelerations are made up",
+        line("M208", lambda a: a["min"]) + " S1   ; axis minima",
+        line("M208", lambda a: a["max"]) + " S0   ; axis maxima",
+        line("M203", lambda a: 1200 if a["letter"] in upright else 6000) + "   ; top speed, mm/min",
+        line("M201", lambda a: 100 if a["letter"] in upright else 500) + "   ; acceleration, mm/s2",
+        line("M566", lambda a: 60 if a["letter"] in upright else 300) + "   ; jerk, mm/min", ""])
+
+
 class FakeMachine:
     def __init__(self, axes: list[dict], password: str = "", speed: float = 1.0):
-        self.axes = axes
+        self.axes = [dict(a) for a in axes]
         self.password = password
         self.speed = speed
         self.files: dict[str, bytes] = {f"0:/sys/{n}": t.encode() for n, t in SCRIPTS.items()}
+        self.files["0:/sys/config.g"] = config_g(axes).encode()
         self.sent: list[str] = []
         self.reply = ""
         self.reply_seq = 0
@@ -54,6 +68,21 @@ class FakeMachine:
         self.queue: asyncio.Queue = asyncio.Queue()
         self.boot = time.monotonic()
         self.changes = 0
+        for line in self.files.get("0:/sys/config.g", b"").decode().splitlines():
+            self.configure(line)
+
+    def configure(self, line: str) -> bool:
+        line = line.split(";")[0].strip().upper()
+        code = line.split()[0] if line else ""
+        words = dict((k, float(v)) for k, v in WORD.findall(line[len(code):]))
+        field = {"M203": "speed", "M201": "acceleration", "M566": "jerk",
+                 "M208": "min" if words.get("S") == 1 else "max"}.get(code)
+        if not field:
+            return False
+        for a in self.axes:
+            a[field] = words.get(a["letter"], a.get(field))
+        self.changes += 1
+        return True
 
     def say(self, text: str):
         self.reply = text
@@ -87,7 +116,7 @@ class FakeMachine:
 
     async def execute(self, line: str):
         line = line.split(";")[0].strip().upper()
-        if not line:
+        if not line or self.configure(line):
             return
         code = line.split()[0]
         words = dict((k, float(v)) for k, v in WORD.findall(line[len(code):]))
@@ -198,6 +227,7 @@ class FakeMachine:
                 "machinePosition": self.pos[a["letter"]],
                 "userPosition": self.pos[a["letter"]] - self.offset[a["letter"]],
                 "min": a["min"], "max": a["max"],
+                "speed": a.get("speed"), "acceleration": a.get("acceleration"), "jerk": a.get("jerk"),
             } for a in self.axes]},
             "sensors": {
                 "analog": [

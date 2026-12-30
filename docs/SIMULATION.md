@@ -23,11 +23,14 @@ Under **Sheet, clamp bar and tools**, set **Top tool sticks out** and **Bottom t
 
 The setting and the chosen tip are kept on the Pi when you are logged in, otherwise only until the page closes. They move the tip in the model and in the collision test. They do not change anything on the Duet: after changing a tool, set its zero or offset there too. If the two do not match, the page says by how much.
 
-## Limits and offsets from the Duet
-Under **Limits, offsets and calibration**, choose where the travel and the zero of each axis come from:
+## Limits, speeds and offsets from the Duet
+Under **Limits, offsets and calibration**, choose which settings programs in the simulation follow:
 
-- **Duet** (normal): what is active on the Duet now, including offsets set after it started. It updates by itself while the machine is idle. The last values are kept on the Pi for when the machine is off.
-- **CAD**: the travel from the CAD, and zero as if it was set with the tools as fitted. The online version always uses this.
+- **Duet** (normal): what is active on the Duet now: travel (`M208`), speed (`M203`), acceleration (`M201`), jerk (`M566`) and offsets, including changes made after it started. It updates by itself while the machine is idle. The last values are kept on the Pi for when the machine is off.
+- **config.g**: what the Duet will use after its next restart. The Pi reads `config.g` again about every 15 seconds while the machine is idle, with the files it calls and `config-override.g`. If it differs from what is active, the page lists the differences, so you can try an edited file before restarting the Duet. Offsets are still the active ones. Values set in a condition or a calculation cannot be worked out; the page names them and uses the active value.
+- **CAD**: the travel from the CAD, full speed at once, and zero as if it was set with the tools as fitted. The online version always uses this.
+
+Each move is slowed to what its axes allow, and the page says when that happens. `M201`, `M203` and `M566` inside a program count from that line on. The timing follows the Duet's planning closely but not exactly. The highest feed rate in the machine's settings (`max_feed`) also applies, because the file check uses it.
 
 Values you measured and saved below it are used before either of these. In **Follow the machine** the model uses the Duet's machine positions, so offsets do not matter there.
 

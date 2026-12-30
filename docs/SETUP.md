@@ -53,7 +53,7 @@ On any phone or computer on the same Wi-Fi, open **http://adam-1.local**. Type t
 The interface starts by itself whenever the Pi has power.
 
 ## 5. Connect the Duet (when the machine is ready)
-1. Connect the Duet to one of the router's LAN ports with an Ethernet cable.
+1. Connect the Duet to one of the router's LAN ports with an Ethernet cable. The Pi stays on the router's Wi-Fi, or uses another LAN port; there is no cable between the Pi and the Duet. If the router has no LAN port left and you want the Pi on a cable, add a small network switch. The expansion boards connect to the Duet's CAN socket, not to the router.
 2. Open http://192.168.8.1, find the Duet in the **Clients** list, and reserve its IP address so that it never changes. Older router firmware has this under **Network > LAN**. Restart the Duet afterwards.
 3. On the Pi, run `sudo adam-interface settings` and change the Duet lines, using its address:
 

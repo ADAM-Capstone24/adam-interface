@@ -5,13 +5,14 @@ import logging
 import math
 import time
 
-from . import durable
-from .duet import JOB_DIR, Duet, DuetError
+from . import duet_config, durable
+from .duet import JOB_DIR, Duet, DuetError, Missing
 from .library import Library, safe_name
 
 log = logging.getLogger(__name__)
 
 RELEASE_AFTER = 20  # seconds without an open page before control is given up
+CONFIG_EVERY = 15   # seconds between looks at config.g while the machine is idle
 MAX_QUEUED = 2.0    # seconds of jog motion that may be waiting
 
 
@@ -40,6 +41,7 @@ class Control:
         self.idle_poll = 2.0                 # must stay below the Duet's 8 s session timeout
         self.values_file = library.folder.parent / "duet.json"
         self.values = self._stored_values()  # limits and offsets last read from the Duet
+        self.config_due = 0.0                # when config.g is read next
         self.version = 0
         self._event = asyncio.Event()
         duet.on_reply = lambda text: library.log("Duet", text[:500])
@@ -98,7 +100,7 @@ class Control:
                 "duration": job.get("duration"),
                 "left": (job.get("timesLeft") or {}).get("file"),
             } if busy else None,
-            "duet": self.values or None,
+            "duet": self.values if self.values.get("axes") else None,
             "last_job": {
                 "name": job["lastFileName"].rsplit("/", 1)[-1],
                 "stopped": bool(job.get("lastFileCancelled") or job.get("lastFileAborted")),
@@ -110,10 +112,11 @@ class Control:
             "holder": self.holder["name"] if self.holder else None,
         }
 
+    # --- the Duet's settings, for the simulation ------------------------------
     def _stored_values(self) -> dict:
         try:
             values = json.loads(self.values_file.read_text(encoding="utf-8"))
-            return values if values.get("demo") == self.demo and values["axes"] else {}
+            return values if values.get("demo") == self.demo and values["axes"] else {}   # not the other kind of Duet's
         except (OSError, ValueError, KeyError, AttributeError):
             return {}
 
@@ -134,10 +137,33 @@ class Control:
             kept = self.values.get("axes", {}).get(letter, {}).get("offset")
             if kept is not None and abs(kept - offset) < 0.002:
                 offset = kept   # rounding in the reported positions, not a change
-            axes[letter] = {"min": low, "max": high, "offset": offset}
-        if not axes or axes == self.values.get("axes"):
+            rates = {k: axis[k] for k in ("speed", "acceleration", "jerk") if axis.get(k)}
+            axes[letter] = {"min": low, "max": high, "offset": offset, **rates}
+        if axes:
+            self._store_values(axes=axes)
+
+    async def read_config(self):
+        """Looks for changes in config.g. They only become active when the Duet
+        restarts, so the live values above would not show them."""
+        if self.status != "idle" or time.monotonic() < self.config_due:
             return
-        self.values = {"demo": self.demo, "time": int(time.time()), "axes": axes}
+        self.config_due = time.monotonic() + CONFIG_EVERY
+
+        async def download(name):
+            try:
+                return await self.duet.download(name)
+            except Missing:
+                return None
+        try:
+            found = await duet_config.read(download, self.axes)
+        except DuetError:
+            return   # the next poll reports a lost link
+        self._store_values(config=found)
+
+    def _store_values(self, **new):
+        if all(self.values.get(k) == v for k, v in new.items()):
+            return
+        self.values = {"config": None, **self.values, "demo": self.demo, "time": int(time.time()), **new}
         try:
             durable.write(self.values_file, json.dumps(self.values))
         except OSError:
@@ -382,6 +408,7 @@ class Control:
                 self.duet.error = "Internal error while reading the Duet"
             else:
                 self.read_values()
+                await self.read_config()
             self.follow_run()
             count, tokens = viewers()
             self.check_presence(tokens)

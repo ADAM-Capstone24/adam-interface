@@ -16,6 +16,10 @@ class DuetError(Exception):
     pass
 
 
+class Missing(DuetError):
+    """The file is not on the Duet's SD card."""
+
+
 def merge(old, new):
     """Overlay frequently-changing values on the full object model."""
     if isinstance(old, dict) and isinstance(new, dict):
@@ -114,7 +118,7 @@ class Duet:
             await self.connect()
         r = await self._request("GET", "/rr_download", params={"name": name}, missing=True)
         if r.status_code == 404:
-            raise DuetError(f"The Duet has no {name.rsplit('/', 1)[-1]}")
+            raise Missing(f"The Duet has no {name.rsplit('/', 1)[-1]}")
         return r.content.decode("utf-8", errors="replace")
 
     async def clear_jobs(self):

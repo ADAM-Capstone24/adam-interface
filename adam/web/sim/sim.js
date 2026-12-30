@@ -9,6 +9,7 @@ import { EDGE, createCube, createSection, edgesOf } from "./cad.js";
 
 const MODEL = new URL("./model/", import.meta.url);
 const DRAFT = "adam-sandbox";
+const FIELD = { min: "from", max: "to", speed: "speed", acceleration: "acceleration", jerk: "jerk" };
 const LOOK = "adam-look";
 const BIGGEST = 5e6;
 const HIT = new THREE.MeshStandardMaterial({ color: 0xe0281a, emissive: 0x7a0d05, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
@@ -237,7 +238,8 @@ export async function createSimulation(root, app) {
     bar: bar.home, door: door.home, solid: true,
     detailed: Boolean(kin.look) && localStorage.getItem(LOOK) !== "simple" };
   const own = (letter) => calibration.axes[letter] ?? {};
-  const duetAxis = (letter) => (useDuet ? duet?.axes[letter] : undefined);
+  const duetAxis = (letter) => (source === "CAD" ? undefined
+    : source === "Duet" ? duet?.axes[letter] : { ...duet?.axes[letter], ...duet?.config?.axes[letter] });
   // What was measured on the machine wins, then what the Duet says, then the CAD.
   const travel = (a) => {
     const reported = duetAxis(a.letter);
@@ -246,7 +248,7 @@ export async function createSimulation(root, app) {
   };
   /** Where each axis stands when a program says 0: the Duet's active offsets, or
    *  else as if zero was set with the tools as they are fitted. */
-  const zeros = () => axes.map((a) => (useDuet && duet ? duetAxis(a.letter)?.offset ?? 0
+  const zeros = () => axes.map((a) => (source !== "CAD" && duet ? duetAxis(a.letter)?.offset ?? 0
     : a.letter === "Z" ? tools[0].out : a.letter === "W" ? -tools[1].out : 0));
   const shift = (a) => own(a.letter).shift ?? 0;
   const toOffset = (pose) => axes.map((a, i) => pose[i] + shift(a) - a.exported_pose_value);
@@ -256,8 +258,8 @@ export async function createSimulation(root, app) {
     const [low, high] = travel(a);
     return a.letter === "Z" ? high : a.letter === "W" ? low : Math.min(high, Math.max(low, 0));
   });
-  let duet = null;      // travel and offsets last read from the Duet
-  let useDuet = !app.online;
+  let duet = null;      // limits, speeds and offsets last read from the Duet
+  let source = app.online ? "CAD" : "Duet";   // or "config.g": as after the Duet's next restart
   let pose = park();
   let run = null;
   let time = 0;
@@ -482,7 +484,8 @@ export async function createSimulation(root, app) {
   async function prepare(text) {
     const whole = await expand(text, read, scripts.length ? new Map(scripts.map((s) => [s.name, s.text])) : null);
     const limits = Object.fromEntries(axes.map((a) => [a.letter, travel(a)]));
-    const next = simulate(whole.text.join("\n"), { limits, park: park(), maxFeed: app.maxFeed(), numbers: whole.lines, places: whole.places, zero: zeros() });
+    const next = simulate(whole.text.join("\n"), { limits, park: park(), maxFeed: app.maxFeed(), numbers: whole.lines, places: whole.places, zero: zeros(),
+      rates: Object.fromEntries(axes.map((a) => [a.letter, duetAxis(a.letter)])) });
     next.issues.push(...whole.problems.map((p) => ({ ...p, last: p.line, count: 1, skipped: true })));
     next.issues.sort((a, b) => a.line - b.line);
     next.text = text;
@@ -684,7 +687,7 @@ export async function createSimulation(root, app) {
     reply: h("p", { className: "muted", role: "status" }, "Lines run one after another, from where the program ends."),
     clamps: h("button", {}), door: h("button", {}), doorState: h("span", { className: "muted" }), pick: h("select", { "aria-label": "File from Files" }),
     result: h("div", {}), live: h("p", { className: "muted", role: "status" }), modes: h("div", { className: "segments" }),
-    readout: h("div", { className: "readout" }), bar: h("input", { type: "range", "aria-label": "Rear clamp bar position" }), barState: h("span", { className: "muted" }), length: h("p", { className: "error", hidden: true }),
+    readout: h("div", { className: "readout" }), bar: h("input", { type: "range", "aria-label": "Rear clamp bar position" }), barState: h("span", { className: "muted" }), length: h("p", { className: "error", hidden: true }), config: h("div"),
     barNote: h("p", { className: "error", hidden: true }, "The sheet is deeper than this space. Move the bar back or use a shallower sheet."), calibration: h("form", {}),
   };
   const values = axes.map(() => h("span"));
@@ -885,16 +888,25 @@ export async function createSimulation(root, app) {
   const sourceTable = h("table", {});
   function showSource() {
     const [z, w] = [2, 5].map((i) => zeros()[i] + shift(axes[i]));
-    const wrong = [[tools[0], z - tools[0].out], [tools[1], w + tools[1].out]].filter(([, d]) => useDuet && duet && Math.abs(d) > 0.05);
+    const wrong = [[tools[0], z - tools[0].out], [tools[1], w + tools[1].out]].filter(([, d]) => source !== "CAD" && duet && Math.abs(d) > 0.05);
     ui.length.hidden = !wrong.length;
     ui.length.textContent = wrong.map(([t, d]) => `The ${t.side} tip is ${Math.abs(d).toFixed(1)} mm ${d > 0 ? "higher" : "lower"} than the program says, because the offset on the Duet does not match how far the tool sticks out.`).join(" ");
     if (app.online) return;
-    app.segments(sources, ["Duet", "CAD"], useDuet ? "Duet" : "CAD", (v) => { useDuet = v === "Duet"; arrange(); refresh(); });
-    sourceNote.textContent = !useDuet ? "Travel from the CAD, and zero as if it was set with the tools fitted now."
-      : duet ? `Read from the ${duet.demo ? "simulated " : ""}Duet, last changed ${new Date(duet.time * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. Changes on the Duet show here by themselves.`
-        : "No Duet has been connected yet, so the CAD values are used.";
-    sourceTable.replaceChildren(h("tr", {}, ["Axis", "From", "To", "Offset"].map((t) => h("th", {}, t))),
-      ...axes.map((a, i) => h("tr", {}, [h("b", {}, a.letter), ...travel(a), zeros()[i]].map((x) => h("td", {}, typeof x === "number" ? String(+x.toFixed(3)) : x)))));
+    app.segments(sources, ["Duet", "config.g", "CAD"], source, (v) => { source = v; arrange(); refresh(); });
+    const name = duet?.demo ? "simulated Duet" : "Duet";
+    sourceNote.textContent = source === "CAD" ? "Travel from the CAD, full speed at once, and zero as if it was set with the tools fitted now."
+      : !duet ? "No Duet has been connected yet, so the CAD values are used."
+        : `${source === "Duet" ? `What is active on the ${name} now` : `What the ${name}'s config.g sets at its next restart. Offsets are the active ones`}. Last changed ${new Date(duet.time * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. Changes show here by themselves.`;
+    const different = Object.entries(duet?.config?.axes ?? {}).flatMap(([letter, set]) => Object.entries(set)
+      .filter(([k, v]) => duet.axes[letter]?.[k] !== undefined && Math.abs(duet.axes[letter][k] - v) > 0.005)
+      .map(([k, v]) => `${letter} ${FIELD[k]} ${+v.toFixed(3)} (now ${+duet.axes[letter][k].toFixed(3)})`));
+    ui.config.replaceChildren(...[
+      different.length && `config.g differs from what the Duet uses now: ${different.join(", ")}. The Duet reads config.g when it restarts. Choose config.g above to try it first.`,
+      duet?.config?.unsure.length && `Not worked out from config.g, because it is conditional or calculated: ${duet.config.unsure.join(", ")}.`,
+    ].filter(Boolean).map((t) => h("p", { className: "small" }, t)));
+    sourceTable.replaceChildren(h("tr", {}, ["Axis", "From", "To", "Offset", "Speed", "Accel."].map((t) => h("th", {}, t))),
+      ...axes.map((a, i) => h("tr", {}, [h("b", {}, a.letter), ...travel(a), zeros()[i], duetAxis(a.letter)?.speed ?? "–", duetAxis(a.letter)?.acceleration ?? "–"]
+        .map((x) => h("td", {}, typeof x === "number" ? String(+x.toFixed(3)) : x)))));
   }
 
   function buildCalibration() {
@@ -978,7 +990,7 @@ export async function createSimulation(root, app) {
       h("div", { className: "card" }, settings),
       h("div", { className: "card" }, guide),
       h("div", { className: "card" }, homing),
-      !app.online && h("div", { className: "card" }, h("details", {}, h("summary", {}, "Limits, offsets and calibration"), h("h3", {}, "Travel and zero from"), h("div", { className: "row" }, sources), sourceNote, sourceTable, h("h3", {}, "Measured on this machine"), ui.calibration)))));
+      !app.online && h("div", { className: "card" }, h("details", {}, h("summary", {}, "Limits, offsets and calibration"), h("h3", {}, "Travel and zero from"), h("div", { className: "row" }, sources), sourceNote, sourceTable, h("p", { className: "note" }, "From, to and offset in mm, speed in mm/min, acceleration in mm/s²."), ui.config, h("h3", {}, "Measured on this machine"), ui.calibration)))));
 
   // A click, as opposed to a drag, on a clamp opens or closes it.
   let down = null;
@@ -1042,9 +1054,9 @@ export async function createSimulation(root, app) {
   return {
     live(state) {
       liveState = state;
-      const before = JSON.stringify(duet?.axes);
+      const before = JSON.stringify([duet?.axes, duet?.config]);
       if (state?.duet) duet = state.duet;
-      if (duet && JSON.stringify(duet.axes) !== before) { if (useDuet) { arrange(); refresh(); } else showSource(); }
+      if (duet && JSON.stringify([duet.axes, duet.config]) !== before) { if (source !== "CAD") { arrange(); refresh(); } else showSource(); }
       followLive();
     },
     files: listFiles,

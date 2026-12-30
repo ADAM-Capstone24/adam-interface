@@ -25,6 +25,7 @@ Web interface, hosted on a Raspberry Pi, for a double-sided incremental sheet me
 
 ## Code map
 - `adam/duet.py` Duet HTTP client; `adam/fake_duet.py` simulated Duet
+- `adam/duet_config.py` limits and speeds from the Duet's `config.g`, for the simulation; its text may hold a password, so never store or send it
 - `adam/control.py` every rule about what may be sent, by whom, when
 - `adam/checker.py` G-code file check; raise `VERSION` when its rules change
 - `adam/preview.py` gallery pictures; `docs/cad-export.md` how the CAD becomes the 3D model
