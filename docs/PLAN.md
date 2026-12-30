@@ -24,6 +24,7 @@ HMI touchscreen ---/                          |                                 
 | 9 | Machine dimensions, limits and axis map live in one config file | Usable by jogging, validation and simulation alike |
 | 10 | A fake Duet server is part of the repo | Development and tests without the machine |
 | 11 | Simplified CAD files live in the repository and are made by one script; what was measured on a machine lives on its Pi | A CAD update reaches every Pi through the normal update and cannot overwrite a machine's calibration |
+| 12 | The simulation draws a tidied detailed model and tests collisions on simple boxes | Detail costs little on the viewer's device (measured on one PC, not on a phone), while the collision test needs simple shapes. The owner agreed on 2026-12-29 to publish this model; the full CAD stays off GitHub |
 
 ## Control and safety
 - The hardwired E-stop is the safety function. Software stop (M112) is a convenience and must be labelled as such.

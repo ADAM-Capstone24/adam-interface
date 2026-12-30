@@ -15,6 +15,11 @@ Zero is the front-left corner of the 300 x 300 mm forming area, on the clamp pla
 
 A program starts, and `G28` goes, to X0 Y0 U0 V0 with both tools fully retracted. The real homing positions are not known yet.
 
+## The two looks
+The page draws a tidied version of the real CAD (`machine_look.glb`, about 8 MB) and keeps the simple boxes (`machine.glb`) hidden for the collision test. The boxes show first and are replaced once the detailed file has loaded. A part that touches something gets a red haze in the size of its box. On a slow device, turn off **Detailed look**; the choice is remembered in that browser. The drawing is done by the device showing the page, not the Pi.
+
+The detailed look leaves out screws, small parts in the electrical box and the small link plates of the clamps. Its clamp tips do not follow the sheet thickness (at most 0.5 mm).
+
 ## What the collision test covers
 Both gantries and tools against the frame, clamps, sheet edges, electrical box, calibration station and each other, every 2 mm along the program. Shapes are simplified.
 
