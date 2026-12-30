@@ -159,8 +159,8 @@ export function createPrint(root, app) {
     confirmed = now;   // another sheet or tool has to be confirmed again
     const tick = (text) => h("label", { className: "check" }, h("input", { type: "checkbox", onchange: enable }), h("span", {}, text));
     ticks.replaceChildren(...[
-      tick(`The sheet is ${s.width} × ${s.depth} mm, ${s.thickness} mm thick, ${s.width > basis.choices.sheet.side_clamps_up_to_mm
-        ? "centred left to right, with the 8 left and 8 right clamps removed and every other clamp closed" : "and every clamp is closed"}`),
+      tick(`The sheet is ${s.width} × ${s.depth} mm, ${s.thickness} mm thick, with the rear clamp bar pushed against it, ${s.width > basis.choices.sheet.side_clamps_up_to_mm
+        ? "centred left to right, the 8 left and 8 right clamps removed and every other clamp closed" : "and every clamp is closed"}`),
       tick(`The top tool has a ${t.top.tip_radius} mm tip and the bottom tool a ${t.bottom.tip_radius} mm tip`),
       tick("The machine is clear and the E-stop is within reach"),
       warnings.length && h("ul", { className: "issues" }, warnings.map((i) => h("li", {}, i.message))),

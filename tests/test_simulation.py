@@ -45,6 +45,7 @@ def test_sheet_sizes_and_the_clamps_a_wide_one_goes_without():
     assert side == [f"toggle_{n:02}" for n in [*range(9, 17), *range(25, 33)]]
     base = json.loads((SIM.parents[2] / "tools/cad/kinematics_base.json").read_text(encoding="utf-8"))
     assert base["sheet"]["allowed"] == KIN["sheet"]["allowed"]
+    assert KIN["sheet"]["allowed"]["depth_mm"][0] == KIN["clamp_width"]["limits"][0]   # the bar has to reach the sheet
 
 
 def test_detailed_look_moves_with_the_boxes():

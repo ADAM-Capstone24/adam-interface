@@ -12,7 +12,7 @@ A 3D model of the machine that runs in your browser. It never moves the real mac
 - **View:** click a face of the cube to look from that side, **Angle** for the normal view, **Fit** to bring the whole machine back. **Cut open** removes part of the machine at the plane you set; cut parts are hatched. It changes the picture only, not the collision test.
 - **Commands and examples** explains the G-code commands and has programs to start from.
 - **Clamps** opens or closes all clamps; click a clamp in the model for only that one. The panel sets the sheet, the rear clamp bar, the tools and the electrical box door.
-- **Sheet size:** 430 to 450 mm wide and 400 to 450 mm deep. A sheet wider than 450 mm is centred along X, and the 16 clamps at the left and right disappear from the picture and from the collision test. Other sizes are refused.
+- **Sheet size:** 430 to 450 mm wide and 65 to 450 mm deep. The rear clamp bar slides to the depth you enter; the front edge of the sheet stays where it is, so a shorter sheet leaves less room to form towards the back. A sheet wider than 450 mm is centred along X, and the 16 clamps at the left and right disappear from the picture and from the collision test. Other sizes are refused.
 
 ## The sheet takes shape
 The sheet bends where the tools press while a program plays, when you drag the slider, and while following the machine (from the moment you open that view; **Flatten the sheet** starts again). **Sheet** at the top left looks at it from close by, and **Cut open** shows its profile. While it takes shape only the last part of the tool path is drawn; tick **Whole tool path while forming** for all of it.

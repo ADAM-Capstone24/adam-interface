@@ -237,8 +237,9 @@ export function solidPairs(solids, travel) {
 
 /** Follows a list of pairs along a path. A pair with free space between its
  *  parts is left alone until something has moved that far, so most positions
- *  cost next to nothing. */
-export function createTracker(list) {
+ *  cost next to nothing. `once`: only the first place where a pair collides
+ *  matters, so it is not looked at again. */
+export function createTracker(list, once = false) {
   const n = list.length;
   const wait = new Float64Array(n);                    // how far the pair may move before it needs a look
   const moved = new Float64Array(GROUPS.length);       // how far each group has moved so far
@@ -269,7 +270,7 @@ export function createTracker(list) {
         const free = gap(a, b, s);
         if (free < 0) {
           if (!hits.has(list[i])) { hits.add(list[i]); began?.(list[i]); }
-          wait[i] = now;   // looked at again wherever it goes next
+          wait[i] = once ? Infinity : now;   // looked at again wherever it goes next
         } else {
           hits.delete(list[i]);
           wait[i] = now + Math.max(free - GRID, 0);
@@ -355,7 +356,7 @@ export function createWalker(everything, toOffset, tips, [low, high]) {
   const all = within(everything, shifts(toOffset(low)), shifts(toOffset(high)));
   const tools = (p) => p[0].group === "top_tool" && p[1].group === "bottom_tool";
   const facing = all.filter(tools);
-  const tracker = createTracker(all.filter((p) => !tools(p)));
+  const tracker = createTracker(all.filter((p) => !tools(p)), true);
   const hits = new Map();
   const gap = { mm: Infinity, line: 0 };
   const add = [tips.top.x - tips.bottom.x, tips.top.y - tips.bottom.y, tips.top.z - tips.bottom.z];
@@ -363,9 +364,7 @@ export function createWalker(everything, toOffset, tips, [low, high]) {
   const between = (pose) => [0, 1, 2].map((k) => pose[k] - pose[k + 3] + add[k]);
   let last = null;   // { pose, moved, apart } where the previous part ended
   const hit = (pair, line, pose, where) => {
-    const known = hits.get(pair);
-    if (known) known.count++;
-    else hits.set(pair, { a: pair[0], b: pair[1], where, line, pose: pose(), count: 1 });
+    if (!hits.has(pair)) hits.set(pair, { a: pair[0], b: pair[1], where, line, pose: pose() });
   };
   const visit = (s, line, pose) => tracker.go(s, (pair) => hit(pair, line, pose, contact(pair, s)));
 

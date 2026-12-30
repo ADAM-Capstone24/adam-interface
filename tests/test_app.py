@@ -336,7 +336,7 @@ def test_a_print_needs_tools_that_match_the_duet(rig):
     r = rig.post(f"/api/files/{file['id']}/start")
     assert r.status_code == 409 and "5.6 mm lower" in r.json()["detail"]
     for change, status in (({"thickness": 9}, 422), ({"width": 1200}, 200), ({"width": 429}, 422), ({"width": 10001}, 422),
-                           ({"depth": 400}, 200), ({"depth": 399}, 422), ({"depth": 451}, 422)):
+                           ({"depth": 200}, 200), ({"depth": 64}, 422), ({"depth": 451}, 422)):
         wanted = {**setup, "sheet": {**setup["sheet"], **change}}
         assert rig.post("/api/setup", **wanted).status_code == status, change
 

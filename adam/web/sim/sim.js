@@ -673,7 +673,7 @@ export async function createSimulation(root, app) {
   /** Only the sheet, the bar that follows it, and the tools. */
   function useSetup(basis) {
     Object.assign(setup, { size: [basis.sheet.width, basis.sheet.depth], thickness: basis.sheet.thickness,
-      bar: Math.min(barHigh, Math.max(barLow, Math.round(basis.sheet.depth))) });
+      bar: barFor(basis.sheet.depth) });
     for (const t of tools) {
       const kept = basis.tools[t.side];
       t.out = kept.stickout - normalOut;
@@ -1011,7 +1011,8 @@ export async function createSimulation(root, app) {
   ui.clamps.onclick = () => allClamps(!clamps.some((c) => c.root.visible && c.open));
   ui.door.onclick = () => { setup.door = setup.door ? 0 : door.limits[1]; arrange(); };
   const [barLow, barHigh] = [Math.ceil(bar.limits[0]), Math.floor(bar.limits[1])];
-  const moveBar = (v) => { setup.bar = Math.min(barHigh, Math.max(barLow, Math.round(v))); arrange(); };
+  const barFor = (depth) => Math.min(barHigh, Math.max(barLow, Math.round(depth)));
+  const moveBar = (v) => { setup.bar = barFor(v); arrange(); };
   setup.bar = Math.round(setup.bar);
   Object.assign(ui.bar, { min: barLow, max: barHigh, step: 1, oninput: () => moveBar(ui.bar.valueAsNumber) });
   const limitsOf = kin.sheet;
@@ -1023,8 +1024,8 @@ export async function createSimulation(root, app) {
     tick("Sheet mounted", setup.sheet, (v) => (setup.sheet = v)),
     bounded("Sheet thickness (mm)", setup.thickness, limitsOf.thickness_mm.min, limitsOf.thickness_mm.max, 0.1, (v) => { setup.thickness = v; keepSheet(); }),
     bounded("Sheet width (mm)", setup.size[0], ...widths, 1, (v) => { setup.size[0] = v; keepSheet(); }),
-    bounded("Sheet depth (mm)", setup.size[1], ...depths, 1, (v) => { setup.size[1] = v; keepSheet(); }),
-    h("p", { className: "note" }, `Wider than ${clamped} mm, the left and right clamps come off and the sheet is centred.`),
+    bounded("Sheet depth (mm)", setup.size[1], ...depths, 1, (v) => { setup.size[1] = v; setup.bar = barFor(v); keepSheet(); }),
+    h("p", { className: "note" }, `Wider than ${clamped} mm, the left and right clamps come off and the sheet is centred. The rear clamp bar slides to the depth you enter.`),
     h("div", { className: "bar" },
       h("div", {}, h("strong", {}, "Rear clamp bar"), ui.barState),
       h("div", { className: "line" }, h("span", { className: "muted" }, "Front"), ui.bar, h("span", { className: "muted" }, "Back")),
