@@ -186,6 +186,7 @@ dialog .row { justify-content: flex-end; margin-top: 18px; }
   .sides, .files, .simulation { grid-template-columns: minmax(0, 1fr); }
   .stage { position: static; }
   .view { height: 58vh; }
+  .menu { position: static; } .menu > div { left: 0; width: min(350px, calc(100vw - 50px)); }
   .cubebox { width: 76px; height: 76px; } .cube { scale: .7; }
   .readout { grid-template-columns: repeat(3, 1fr); }
   header { flex-wrap: wrap; gap: 8px 12px; padding: 10px 12px; }
