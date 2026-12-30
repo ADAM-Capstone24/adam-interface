@@ -36,6 +36,16 @@ def test_model_files_fit_together():
         assert tool["node"] in names(tool["file"])
 
 
+def test_detailed_look_moves_with_the_boxes():
+    if "look" not in KIN:
+        pytest.skip("this model has no detailed look")
+    look = names(KIN["look"]["file"])
+    moving = {a["node"] for a in KIN["axes"]} | {KIN["clamp_width"]["node"], KIN["box_door"]["node"]}
+    moving |= {c[k] for c in KIN["toggle_clamps"]["clamps"] for k in ("arm_node", "handle_node")}
+    assert moving <= look
+    assert any(n and n.startswith(KIN["calibration_station"]["node_prefix"]) for n in look)
+
+
 def test_jog_limits_are_inside_the_models_travel(cfg):
     travel = {a["gcode_letter"]: a["limits"] for a in KIN["axes"]}
     for axis in cfg["axes"]:
