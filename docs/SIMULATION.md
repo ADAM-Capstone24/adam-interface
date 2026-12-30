@@ -30,14 +30,16 @@ Changed scripts are kept on that Pi in `/var/lib/adam-interface/homing/`, and up
 These scripts move the model only. On the real machine, **Home all** on the Control page sends `G28`, and the Duet runs the scripts in its own `sys` folder.
 
 ## The two looks
-The page draws a tidied version of the real CAD (`machine_look.glb`, about 8 MB) and keeps the simple boxes (`machine.glb`) hidden for the collision test. The boxes show first and are replaced once the detailed file has loaded. A part that touches something gets a red haze in the size of its box. On a slow device, turn off **Detailed look**; the choice is remembered in that browser. The drawing is done by the device showing the page, not the Pi.
+The page draws the machine with its real shapes (`machine_look.glb`, about 13 MB) and keeps the simple boxes (`machine.glb`) hidden for the collision test. The boxes show first and are replaced once the detailed file has loaded. A part that touches something gets a red haze in the size of its box. On a slow device, turn off **Detailed look**; the choice is remembered in that browser. The drawing is done by the device showing the page, not the Pi.
 
-The detailed look leaves out screws, small parts in the electrical box and the small link plates of the clamps. Its clamp tips do not follow the sheet thickness (at most 0.5 mm).
+The detailed look leaves out wires, very small parts, small connectors in the electrical box and the small link plates of the clamps. Its clamp tips do not follow the sheet thickness (at most 0.5 mm).
 
 ## What the collision test covers
 Both gantries and tools against the frame, clamps, sheet edges, electrical box, calibration station and each other, every 2 mm along the program. Shapes are simplified.
 
 Within one gantry, parts that touch over the whole travel, such as a carriage on its rail, are ignored. Any other contact counts.
+
+The real carriages have grease nipples and a sensor tab that stick out up to 9 mm past their simple shape. The test does not see those, so leave that much room.
 
 It does not cover the sheet being formed, springback, screws, limit sensors, cables or lost steps. It is separate from the file check, which still does not test collisions.
 
