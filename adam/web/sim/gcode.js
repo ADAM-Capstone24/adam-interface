@@ -67,15 +67,17 @@ export async function expand(text, read, scripts = null, state = { relative: fal
   }
 }
 
-/** options: numbers (the line number to report for each line), places (where in a called file it came from), limits {X: [start, end]}, park [6 values: start and homing], maxFeed.
+/** Positions in the result are those of the axes themselves, which are the
+ *  program's plus `zero` (tool length and other offsets).
+ *  options: numbers (the line number to report for each line), places (where in a called file it came from), limits {X: [start, end]}, park [6 values: start and homing], maxFeed.
  *  Returns points (6 values each), times (s), lines (1-based) and issues. */
-export function simulate(text, { limits, park, maxFeed, numbers, places }) {
+export function simulate(text, { limits, park, maxFeed, numbers, places, zero: base = [0, 0, 0, 0, 0, 0] }) {
   const points = [...park];
   const times = [0];
   const lines = [0];
   const issues = new Map();
   let pos = [...park];     // where the model is
-  const zero = [0, 0, 0, 0, 0, 0];   // where each axis reads 0, moved by G92
+  const zero = [...base];   // where the axis stands when the program says 0; G92 moves it
   let place = "";
   let relative = false;
   let scale = 1;
@@ -95,7 +97,7 @@ export function simulate(text, { limits, park, maxFeed, numbers, places }) {
       const [low, high] = limits[LETTERS[i]];
       if (v < low - 1e-6 || v > high + 1e-6) {
         note(`limit-${LETTERS[i]}-${v < low}`, line,
-          `${LETTERS[i]} is sent to ${+v.toFixed(3)} mm, but it only travels from ${low} to ${high} mm. The model stops at the end`);
+          `${LETTERS[i]} is sent to ${+(v - base[i]).toFixed(3)} mm, but it only travels from ${+(low - base[i]).toFixed(3)} to ${+(high - base[i]).toFixed(3)} mm. The model stops at the end`);
       }
       return Math.min(high, Math.max(low, v));
     });
@@ -117,7 +119,7 @@ export function simulate(text, { limits, park, maxFeed, numbers, places }) {
       const end = target[i] < v ? low : high;
       const part = target[i] === v ? 1 : (end - v) / (target[i] - v);
       if (target[i] !== v && part > 1) note(`stop-${LETTERS[i]}`, line, `${LETTERS[i]} does not reach its endstop with this move`);
-      else if (target[i] !== v) zero[i] = 0;
+      else if (target[i] !== v) zero[i] = base[i];
       return Math.min(1, Math.max(0, part));
     });
     for (const part of [...new Set(share)].sort((a, b) => a - b)) {
@@ -214,7 +216,7 @@ export function simulate(text, { limits, park, maxFeed, numbers, places }) {
       for (const [i, name] of LETTERS.entries()) {
         if (!args.has(name)) continue;
         zero[i] = pos[i] - args.get(name) * scale;
-        if (Math.abs(zero[i]) > 0.01) note(`G92-${name}`, line, `This calls ${name} ${args.get(name)}, but the model is at ${name} ${+pos[i].toFixed(2)}. Later ${name} moves are shown from here`);
+        if (Math.abs(zero[i] - base[i]) > 0.01) note(`G92-${name}`, line, `This calls ${name} ${args.get(name)}, but the model is at ${name} ${+(pos[i] - base[i]).toFixed(2)}. Later ${name} moves are shown from here`);
       }
     } else note(`G${value}`, line, `G${number} is not simulated`);
   });

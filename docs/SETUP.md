@@ -80,6 +80,7 @@ On the machine's web page, log in, take control, and open **System > Check for u
 - It works only while the machine is idle.
 - Settings, files and the password are kept. Everyone has to log in again.
 - If the new version does not start, the previous one is put back and the page says so.
+- If the power goes off during an update, the Pi puts the previous version back when it starts again. It may need internet for that. This protects updates made after this feature was installed.
 - Each machine is updated on its own, so you can try a new version on one before the others.
 
 ## Everyday commands

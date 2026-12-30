@@ -7,10 +7,11 @@ is kept in the data folder, so updates never touch it.
 These only move the 3D model. The real machine always runs the scripts on the
 Duet's own SD card, which can be read here but never written.
 """
-import os
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from . import durable
 
 DEFAULTS = Path(__file__).parent / "homing"
 NAMES = ("homeall.g", "homex.g", "homey.g", "homez.g", "homeu.g", "homev.g", "homew.g")
@@ -48,9 +49,10 @@ class HomingStore:
         path = self.folder / script.name
         if script.text is None:
             path.unlink(missing_ok=True)
+            if self.folder.exists():
+                durable.sync_folder(self.folder)
         else:
             self.folder.mkdir(exist_ok=True)
-            part = path.with_suffix(".part")
-            part.write_text(script.text, encoding="utf-8", newline="\n")
-            os.replace(part, path)   # never leaves half a file after a power cut
+            durable.sync_folder(self.folder.parent)
+            durable.write(path, script.text)
         return self.read()

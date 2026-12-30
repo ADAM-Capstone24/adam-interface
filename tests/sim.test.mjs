@@ -169,3 +169,12 @@ test("triangles are sorted into separate solids", () => {
   const two = Float32Array.from([...boxTriangles([0, 0, 0, 1, 1, 1]), ...boxTriangles([5, 0, 0, 6, 1, 1])]);
   assert.deepEqual(solidsOf(two, null).map((s) => s.length / 9), [12, 12]);
 });
+
+test("tool length and offsets shift the program, not the axes' limits", async () => {
+  const zero = [0, 0, 10, 0, 0, -4];
+  const go = (text) => simulate(text, { limits, park: [0, 0, 50, 0, 0, -50], maxFeed: 3000, zero });
+  assert.deepEqual(end(go("G90\nG1 Z-5 W2 F600")), [0, 0, 5, 0, 0, -2]);
+  assert.deepEqual(end(go("G91\nG1 Z-5 F600")), [0, 0, 45, 0, 0, -50]);
+  assert.match(go("G90\nG1 Z295 F600").issues[0].message, /sent to 295 mm, but it only travels from -110 to 290/);
+  assert.equal(end(go("G91\nG1 H1 Z500 F600\nG90\nG1 Z0"))[2], 10);   // homing keeps the offset
+});

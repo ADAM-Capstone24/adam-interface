@@ -40,6 +40,7 @@ class FakeMachine:
     def reset(self):
         self.pos = {a["letter"]: 0.0 for a in self.axes}
         self.homed = {a["letter"]: False for a in self.axes}
+        self.offset = {a["letter"]: 0.0 for a in self.axes}   # machine = user + offset
         self.status = "idle"
         self.job = None
         self.job_pos = 0
@@ -98,6 +99,9 @@ class FakeMachine:
             self.stack.append(self.relative)
         elif code == "M121" and self.stack:
             self.relative = self.stack.pop()
+        elif code == "G10" and words.get("L") == 2:   # workplace offset; only the first one here
+            self.offset.update({a: v for a, v in words.items() if a in self.offset})
+            self.changes += 1
         elif code == "G28":
             letters = [a for a in line[len(code):].split() if a in self.pos] or list(self.pos)
             previous, self.status = self.status, "busy"
@@ -110,7 +114,7 @@ class FakeMachine:
         elif code in ("G0", "G1"):
             self.feed = words.pop("F", self.feed)
             target = {
-                a: v + (self.pos[a] if self.relative else 0)
+                a: v + (self.pos[a] if self.relative else self.offset[a])
                 for a, v in words.items() if a in self.pos
             }
             unhomed = [a for a in target if not self.homed[a]]
@@ -192,7 +196,7 @@ class FakeMachine:
             "move": {"axes": [{
                 "letter": a["letter"], "homed": self.homed[a["letter"]],
                 "machinePosition": self.pos[a["letter"]],
-                "userPosition": self.pos[a["letter"]],
+                "userPosition": self.pos[a["letter"]] - self.offset[a["letter"]],
                 "min": a["min"], "max": a["max"],
             } for a in self.axes]},
             "sensors": {

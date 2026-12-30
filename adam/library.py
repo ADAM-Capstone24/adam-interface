@@ -10,7 +10,7 @@ import uuid
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-from . import checker, config
+from . import checker, config, durable
 
 EXTENSIONS = (".gcode", ".g", ".nc", ".gc")
 
@@ -27,6 +27,10 @@ def safe_name(name: str) -> str:
     return f"{stem[:60].strip()}{dot}{ext}" if stem else ""
 
 
+class DamagedFile(Exception):
+    pass
+
+
 class Library:
     def __init__(self, folder: Path, rules: dict, on_change=None):
         self.folder = folder / "files"
@@ -40,7 +44,7 @@ class Library:
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
             PRAGMA journal_mode = WAL;
-            PRAGMA synchronous = NORMAL;
+            PRAGMA synchronous = FULL;
             CREATE TABLE IF NOT EXISTS files (
                 id TEXT PRIMARY KEY, name TEXT, size INTEGER, crc32 TEXT,
                 uploaded REAL, uploader TEXT, rules_id TEXT, report TEXT);
@@ -91,7 +95,8 @@ class Library:
         return file_id, self.folder / f"{file_id}.part"
 
     def add(self, file_id: str, part: Path, name: str, size: int, crc32: str, who: str):
-        part.replace(self.path(file_id))
+        """`part` must already be synced; the entry is only made once it is in place."""
+        durable.move(part, self.path(file_id))
         with self.db:
             self.db.execute("INSERT INTO files VALUES (?,?,?,?,?,?,NULL,NULL)",
                             (file_id, name, size, crc32, time.time(), who))
@@ -104,28 +109,38 @@ class Library:
         self.preview(file_id).unlink(missing_ok=True)
 
     def recheck_outdated(self):
-        for row in self.db.execute(
-                "SELECT id FROM files WHERE rules_id IS NOT ?", (self.rules_id,)).fetchall():
-            self.start_check(row["id"])
+        for row in self.db.execute("SELECT id, rules_id FROM files").fetchall():
+            if row["rules_id"] != self.rules_id or self.damaged(row["id"]):
+                self.start_check(row["id"])
 
     def start_check(self, file_id: str):
         task = asyncio.create_task(self._check(file_id))
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
+    def damaged(self, file_id: str) -> bool:
+        """The list and the stored file disagree, as after a power cut during an upload."""
+        row = self.db.execute("SELECT size FROM files WHERE id = ?", (file_id,)).fetchone()
+        path = self.path(file_id)
+        return bool(row) and (not path.exists() or path.stat().st_size != row["size"])
+
     async def _check(self, file_id: str):
         try:
+            if self.damaged(file_id):
+                raise DamagedFile
             report = await asyncio.get_running_loop().run_in_executor(
                 self.pool, checker.check, str(self.path(file_id)), self.rules)
         except Exception as e:  # a failed check must never look like a pass
+            message = ("The stored file is incomplete, perhaps after a power cut. Upload it again"
+                       if isinstance(e, DamagedFile) else f"The check itself failed ({type(e).__name__})")
             report = {"result": "blocked", "lines": 0, "moves": 0, "seconds": 0, "bounds": {},
                       "issues": [{"level": "blocked", "line": 0, "count": 1,
-                                  "message": f"The check itself failed ({type(e).__name__})"}]}
+                                  "message": message}]}
         picture = report.pop("preview", None)
-        if not self.path(file_id).exists():
+        if not self.db.execute("SELECT 1 FROM files WHERE id = ?", (file_id,)).fetchone():
             return   # deleted while it was being checked
         if picture:
-            self.preview(file_id).write_bytes(picture)
+            durable.write(self.preview(file_id), picture)
         else:
             self.preview(file_id).unlink(missing_ok=True)
         with self.db:

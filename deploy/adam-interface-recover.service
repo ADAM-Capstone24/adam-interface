@@ -1,0 +1,13 @@
+[Unit]
+Description=Finish an ADAM update that a power cut interrupted
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/var/lib/adam-interface-update/previous
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/adam-interface/install.sh --recover
+TimeoutStartSec=20min
+
+[Install]
+WantedBy=multi-user.target

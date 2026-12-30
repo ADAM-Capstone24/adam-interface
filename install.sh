@@ -12,6 +12,8 @@ set -euo pipefail
 REPO="${ADAM_REPO:-https://github.com/ADAM-Capstone24/adam-interface.git}"
 APP=/opt/adam-interface
 STATUS=/var/lib/adam-interface-update/status.json
+PREVIOUS=/var/lib/adam-interface-update/previous   # exists only while an update is under way
+SPARE=/usr/local/lib/adam-interface/install.sh     # repairs an update that a power cut interrupted
 CONF=/etc/adam-interface
 DATA=/var/lib/adam-interface
 
@@ -53,6 +55,45 @@ report() {  # report STATE "message": read by the web page
   mv "$STATUS.new" "$STATUS"
 }
 
+unlock() {  # a power cut can leave git's lock files; the caller holds our own lock
+  find "$APP/.git" -name '*.lock' -type f -delete
+}
+
+put_back() {  # put_back COMMIT BRANCH: the version that ran before
+  unlock
+  git -C "$APP" checkout -q -f -B "$2" "$1" && bash "$APP/install.sh" --finish
+}
+
+finished() {  # everything is on the card before the update counts as finished
+  sync
+  rm -f "$PREVIOUS"
+  sync
+}
+
+# After a power cut during an update: go back to the version that ran before.
+# Runs from $SPARE at boot, because the copy in $APP may be half replaced.
+recover() {
+  [ "$(id -u)" = 0 ] || fail "run it with sudo"
+  exec 9>/run/adam-interface-install.lock
+  flock -n 9 || fail "an install or update is already running"
+  local commit="" branch=""
+  read -r commit branch < "$PREVIOUS" 2>/dev/null || true
+  if [ -z "$commit" ] || [ -z "$branch" ]; then   # cut while noting it down: nothing had changed yet
+    finished
+    return
+  fi
+  say "The power went off during an update. Putting the previous version back"
+  report running "Going back to the previous version after a power cut"
+  if put_back "$commit" "$branch"; then
+    finished
+    report failed "The power went off during the update, so the previous version was put back. You can update again."
+    return
+  fi
+  # Kept, so the next start or update tries again.
+  report failed "An update was interrupted and could not be repaired yet. Connect the Pi to the internet and restart it."
+  fail "the interrupted update could not be repaired"
+}
+
 # Step 1: get the code, then let that version's own script do the rest.
 # In a function so that a half-finished download never runs.
 main() {
@@ -69,21 +110,36 @@ main() {
   local branch="${ADAM_BRANCH:-}" previous=""
   if [ -d "$APP/.git" ]; then
     report running "Downloading"
-    branch="${branch:-$(git -C "$APP" rev-parse --abbrev-ref HEAD)}"
-    previous=$(git -C "$APP" rev-parse HEAD)
-    local previous_branch
-    previous_branch=$(git -C "$APP" rev-parse --abbrev-ref HEAD)
+    unlock
+    git -C "$APP" config core.fsync committed   # downloaded code is on the card before it is used
+    local previous_branch=""
+    if [ -s "$PREVIOUS" ]; then   # an earlier update never finished; what is here now may not run
+      read -r previous previous_branch < "$PREVIOUS" || true
+    fi
+    if [ -z "$previous_branch" ]; then
+      previous=$(git -C "$APP" rev-parse HEAD)
+      previous_branch=$(git -C "$APP" rev-parse --abbrev-ref HEAD)
+    fi
+    branch="${branch:-$previous_branch}"
     if ! git -C "$APP" fetch -q --depth 1 origin "$branch"; then
       report failed "Could not download the new version. Nothing was changed."
       fail "could not download branch $branch. Nothing was changed"
     fi
+    printf '%s %s\n' "$previous" "$previous_branch" > "$PREVIOUS.new"
+    sync "$PREVIOUS.new"
+    mv "$PREVIOUS.new" "$PREVIOUS"
+    sync
     git -C "$APP" checkout -q -f -B "$branch" FETCH_HEAD
   else
     [ ! -e "$APP" ] || fail "$APP exists but was not made by this installer. Move it away first"
-    git clone -q --depth 1 --branch "${branch:-main}" "$REPO" "$APP"
+    rm -rf "$APP.new"   # left by an install that was cut off
+    git clone -q --depth 1 --branch "${branch:-main}" "$REPO" "$APP.new"
+    sync
+    mv "$APP.new" "$APP"
   fi
 
   if bash "$APP/install.sh" --finish; then
+    finished
     report done "Updated"
     return
   fi
@@ -93,8 +149,8 @@ main() {
   fi
   say "The new version did not work. Putting the previous one back"
   report running "Going back to the previous version"
-  git -C "$APP" checkout -q -f -B "$previous_branch" "$previous"
-  if bash "$APP/install.sh" --finish; then
+  if put_back "$previous" "$previous_branch"; then
+    finished
     report failed "The new version did not start, so the previous one was put back."
     fail "the new version did not start. The previous one is running again"
   fi
@@ -111,7 +167,7 @@ finish() {
     "$(git -C "$APP" rev-parse --abbrev-ref HEAD)" "$(git -C "$APP" remote get-url origin)" > "$APP/.version"
 
   say "Installing Python packages (a few minutes on a slow Pi)"
-  [ -x "$APP/.venv/bin/python" ] || python3 -m venv "$APP/.venv"
+  "$APP/.venv/bin/python" -m pip --version >/dev/null 2>&1 || python3 -m venv --clear "$APP/.venv"
   "$APP/.venv/bin/python" -m pip install -q --disable-pip-version-check -r "$APP/requirements.txt"
   "$APP/.venv/bin/python" -m compileall -q "$APP/adam"
 
@@ -163,8 +219,12 @@ finish() {
   install -m 755 "$APP/deploy/adam-interface" /usr/local/bin/adam-interface
   install -m 644 "$APP/deploy/adam-interface.service" /etc/systemd/system/adam-interface.service
   install -m 644 "$APP"/deploy/adam-interface-update.{path,service} /etc/systemd/system/
+  install -m 644 "$APP/deploy/adam-interface-recover.service" /etc/systemd/system/
+  install -d -m 755 "$(dirname "$SPARE")"
+  install -m 755 "$APP/install.sh" "$SPARE.new"
+  mv "$SPARE.new" "$SPARE"
   systemctl daemon-reload
-  systemctl enable -q adam-interface adam-interface-update.path
+  systemctl enable -q adam-interface adam-interface-update.path adam-interface-recover.service
   systemctl restart adam-interface-update.path
   systemctl restart adam-interface
   # The answer must name this exact version, so an old copy cannot pass for it.
@@ -192,5 +252,9 @@ Done. The interface is running and starts by itself when the Pi boots.
 DONE
 }
 
-if [ "${1:-}" = --finish ]; then finish; else main; fi
+case "${1:-}" in
+  --finish) finish ;;
+  --recover) recover ;;
+  *) main ;;
+esac
 exit

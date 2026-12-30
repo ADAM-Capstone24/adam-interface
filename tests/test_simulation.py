@@ -58,11 +58,12 @@ def test_jog_limits_are_inside_the_models_travel(cfg):
 
 
 def test_calibration_needs_login_and_is_kept(rig, tmp_path):
-    assert rig.client.get("/api/calibration").json() == {"axes": {}, "station": {}}
-    body = {"axes": {"X": {"start": -12.5, "end": None, "shift": 0.4}, "Y": {"start": None}}, "station": {"z": 1}}
+    assert rig.client.get("/api/calibration").json() == {"axes": {}, "tools": {}, "station": {}}
+    body = {"axes": {"X": {"start": -12.5, "end": None, "shift": 0.4}, "Y": {"start": None}},
+            "tools": {"top": {"stickout": 101.5, "tip_radius": 5}, "bottom": {}}, "station": {"z": 1}}
     assert rig.post("/api/calibration", **body).status_code == 401
     rig.login()
-    kept = {"axes": {"X": {"start": -12.5, "shift": 0.4}}, "station": {"z": 1}}
+    kept = {"axes": {"X": {"start": -12.5, "shift": 0.4}}, "tools": {"top": {"stickout": 101.5, "tip_radius": 5}}, "station": {"z": 1}}
     assert rig.post("/api/calibration", **body).json() == kept
     assert rig.client.get("/api/calibration").json() == kept
     assert json.loads((tmp_path / "calibration.json").read_text()) == kept
@@ -72,11 +73,12 @@ def test_calibration_needs_login_and_is_kept(rig, tmp_path):
 
 @pytest.mark.parametrize("body", [
     {"axes": {"X": {"start": 400}}}, {"axes": {"X": {"start": 5, "end": 5}}}, {"axes": {"Q": {"start": 1}}},
-    {"axes": {"X": {"start": "abc"}}}, {"axes": {"X": {"shift": 9999}}}, {"other": 1}])
+    {"axes": {"X": {"start": "abc"}}}, {"axes": {"X": {"shift": 9999}}}, {"other": 1},
+    {"tools": {"top": {"stickout": 500}}}, {"tools": {"side": {"stickout": 100}}}])
 def test_bad_calibration_is_refused(rig, body):
     rig.login()
     assert rig.post("/api/calibration", **body).status_code == 422
-    assert rig.client.get("/api/calibration").json() == {"axes": {}, "station": {}}
+    assert rig.client.get("/api/calibration").json() == {"axes": {}, "tools": {}, "station": {}}
 
 
 def test_damaged_calibration_is_reported(rig, tmp_path):

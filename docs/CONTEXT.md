@@ -59,6 +59,11 @@ Requested on 2026-12-29 for the Simulation page:
 - Collision checks as precise as possible while still showing in real time or with little delay
 - The simulator also online, for anyone with the link, to practise G-code and the Duet's commands. Nothing from there reaches the Pi
 
+Also requested on 2026-12-29:
+- Everything must save properly through a power loss. No backup option
+- How far each tool tip sticks out of its holder must be adjustable, because it differs per configuration
+- Machine offsets are changed on the Duet; the simulator must know them
+
 Wanted, later:
 - Camera feed (probably USB, not selected), active only while someone watches
 - G-code path visualisation
