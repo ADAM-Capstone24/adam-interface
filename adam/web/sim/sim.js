@@ -3,6 +3,7 @@
 import * as THREE from "../vendor/three.js";
 import { LETTERS, expand, simulate, indexAt, poseAt } from "./gcode.js";
 import { hit, pairs, sweep } from "./collide.js";
+import { boxTriangles, contact, createTracker, shifts, solidPairs, solidsOf, treeOf, walk } from "./precise.js";
 import { EDGE, createCube, createSection, edgesOf } from "./cad.js";
 
 const MODEL = new URL("./model/", import.meta.url);
@@ -22,7 +23,7 @@ G28
 const DRAFT = "adam-sandbox";
 const LOOK = "adam-look";
 const BIGGEST = 5e6;
-const HIT = new THREE.MeshStandardMaterial({ color: 0xe0281a, emissive: 0x7a0d05 });
+const HIT = new THREE.MeshStandardMaterial({ color: 0xe0281a, emissive: 0x7a0d05, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
 // Over the detailed look a colliding box is drawn as a red haze around the part
 const HAZE = new THREE.MeshStandardMaterial({ color: 0xe0281a, emissive: 0x7a0d05, transparent: true, opacity: 0.6, depthWrite: false });
 
@@ -110,11 +111,12 @@ export async function createSimulation(root, app) {
     p.mesh.add(p.edges);
   }
 
-  /** The detailed look: drawn in place of the boxes, which stay in the scene for
-   *  the collision test. Its parts hang under the same named nodes. */
+  /** The detailed look: drawn in place of the boxes, and used for the collision
+   *  test. Its parts hang under the same named nodes. The boxes give the parts
+   *  their names, take the clicks, and stand in until this has loaded. */
   const look3d = [];
   async function loadLook() {
-    if (look3d.length || !kin.look) return;
+    if (!kin.look) return;
     const detailed = inner(await load(kin.look.file));
     const meshes = [];
     detailed.traverse((o) => { if (o.isMesh || o.isLineSegments) meshes.push(o); });
@@ -136,6 +138,65 @@ export async function createSimulation(root, app) {
       look3d.push({ mesh, group: group?.name ?? "frame" });
     }
     cut();
+    // Cutting this into solids takes about a second, so let the page breathe.
+    const solids = [];
+    let pause = performance.now() + 25;
+    for (const { mesh, group } of look3d) {
+      if (!mesh.isMesh) continue;
+      solids.push(...solidsOf(mesh.geometry.attributes.position.array, mesh.geometry.index?.array).map((local) => ({ mesh, group, local })));
+      if (performance.now() > pause) { await new Promise((r) => setTimeout(r)); pause = performance.now() + 25; }
+    }
+    scene.updateMatrixWorld(true);
+    for (const s of solids) {
+      bake(s);
+      if (performance.now() > pause) { await new Promise((r) => setTimeout(r)); pause = performance.now() + 25; }
+    }
+    shapes.push(...solids);
+  }
+
+  // --- real shapes for the collision test -------------------------------------
+  const shapes = [];     // the solids of the machine, once the detailed look has loaded
+  /** Work out a solid where it stands. Only needed again after it has turned. */
+  function bake(s) {
+    const m = s.mesh.matrixWorld;
+    const v = new THREE.Vector3();
+    const out = new Float32Array(s.local.length);
+    for (let i = 0; i < out.length; i += 3) v.fromArray(s.local, i).applyMatrix4(m).toArray(out, i);
+    s.tree = treeOf(out);
+    s.baked = m.clone();
+    s.at = [0, 0, 0];
+  }
+  /** Bring the solids up to date with clamps, door, bar, tools and sheet. */
+  function settle() {
+    const now = [...shapes];
+    for (const t of tools) {
+      for (const mesh of t.variants[t.chosen].meshes) {
+        mesh.userData.solids ??= solidsOf(mesh.geometry.attributes.position.array, mesh.geometry.index?.array)
+          .map((local) => ({ mesh, group: `${t.side}_tool`, name: `${t.side}_tool`, local }));
+        now.push(...mesh.userData.solids);
+      }
+    }
+    for (const s of now) {
+      const m = s.mesh.matrixWorld.elements;
+      const b = s.baked?.elements;
+      if (!b || [0, 1, 2, 4, 5, 6, 8, 9, 10].some((i) => Math.abs(m[i] - b[i]) > 1e-6)) bake(s);
+      else s.at = [m[12] - b[12], m[13] - b[13], m[14] - b[14]];
+    }
+    if (setup.sheet) now.push(...sheetEdges().map((e) => ({ group: "sheet", name: e.name, tree: treeOf(boxTriangles(e.box)), at: [0, 0, 0] })));
+    return now;
+  }
+  /** What a solid is called at the point where it was hit. */
+  function called(solid, point) {
+    if (solid.name || !point) return solid.name ?? solid.group;
+    let best = null;
+    let least = Infinity;
+    for (const { name, group, box } of boxes) {
+      if (group !== solid.group) continue;
+      const away = Math.hypot(...[0, 1, 2].map((k) => Math.max(box[k] - point[k], 0, point[k] - box[k + 3])));
+      const size = away + Math.hypot(box[3] - box[0], box[4] - box[1], box[5] - box[2]) / 1e4;   // the smaller one when it is in both
+      if (size < least) { least = size; best = name; }
+    }
+    return best ?? solid.group;
   }
 
   const tools = ["top", "bottom"].map((side) => {
@@ -204,6 +265,7 @@ export async function createSimulation(root, app) {
   let unknown = [];   // axes whose real position is not known, in the live view
   let boxes = [];
   let allPairs = [];
+  let tracker = null;   // the pairs of real shapes, followed as the model moves
   let checking = 0;
   let visible = false;
   let dirty = true;
@@ -332,7 +394,9 @@ export async function createSimulation(root, app) {
         : rings.map(([v, r]) => [z - v + t.out, r]).reverse() };
     });
     const ends = axes.map(travel);
-    allPairs = pairs(boxes, outlines, [0, 0.5, 1].map((k) => toOffset(ends.map(([low, high]) => low + (high - low) * k))));
+    const spread = [0, 0.5, 1].map((k) => toOffset(ends.map(([low, high]) => low + (high - low) * k)));
+    if (shapes.length) tracker = createTracker(solidPairs(settle(), spread));
+    else allPairs = pairs(boxes, outlines, spread);
   }
 
   /** The part of the sheet over the clamp plates. The middle is meant to be
@@ -350,13 +414,39 @@ export async function createSimulation(root, app) {
       .map(([name, a, b, c, d]) => ({ name: `sheet_${name}`, group: "sheet", box: [a, b, z0, c, d, z0 + setup.thickness] }));
   }
 
+  /** Draws a solid in red over itself. */
+  const red = new THREE.Group();
+  scene.add(red);
+  function redden(solid, s) {
+    if (solid.tree.red?.visible) return;
+    if (!solid.tree.red) {
+      const geometry = new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(solid.tree.triangles, 3));
+      geometry.computeVertexNormals();
+      solid.tree.red = new THREE.Mesh(geometry, HIT);
+      solid.tree.red.renderOrder = 1;
+      red.add(solid.tree.red);
+      if (red.children.length > 60) { red.children[0].geometry.dispose(); red.remove(red.children[0]); }
+    } else if (!solid.tree.red.parent) red.add(solid.tree.red);
+    solid.tree.red.visible = true;
+    solid.tree.red.position.set(...[0, 1, 2].map((k) => s[solid.moves * 3 + k] + solid.at[k]));
+  }
+
   let marked = [];
   function mark() {
     const offset = toOffset(pose);
     for (const mesh of marked) mesh.material = mesh.userData.normal;
     marked = [];
     const names = new Set();
-    for (const pair of allPairs) {
+    for (const s of red.children) s.visible = false;
+    if (tracker) {
+      const s = shifts(offset);
+      tracker.go(s);
+      for (const pair of tracker.hits) {
+        const where = contact(pair, s);
+        names.add(pair.map((solid, i) => readable(called(solid, where?.[i]))).join(" and "));
+        pair.forEach((solid) => redden(solid, s));
+      }
+    } else for (const pair of allPairs) {
       if (!hit(pair, offset)) continue;
       names.add(`${readable(pair[0].name)} and ${readable(pair[1].name)}`);
       for (const item of pair) {
@@ -508,7 +598,8 @@ export async function createSimulation(root, app) {
   async function check() {
     const mine = ++checking;
     const found = new Map();
-    const steps = sweep(run, toOffset, allPairs, found);
+    const real = Boolean(tracker);
+    const steps = real ? walk(run, toOffset, tracker.list, found) : sweep(run, toOffset, allPairs, found);
     ui.result.replaceChildren(h("p", { className: "muted", role: "status" }, "Checking for collisions"));
     let step = { done: false };
     while (!step.done) {
@@ -521,7 +612,8 @@ export async function createSimulation(root, app) {
     // Many boxes make up one clamp or holder; report each pair of names once.
     const merged = new Map();
     for (const c of [...found.values()].sort((a, b) => a.time - b.time)) {
-      const text = `${readable(c.a.name)} hits ${readable(c.b.name)}`;
+      const [a, b] = real ? [called(c.a, c.where?.[0]), called(c.b, c.where?.[1])] : [c.a.name, c.b.name];
+      const text = `${readable(a)} hits ${readable(b)}`;
       if (!merged.has(text)) merged.set(text, c);
     }
     const hits = [...merged];
@@ -540,7 +632,7 @@ export async function createSimulation(root, app) {
         hits.slice(0, 30).map(([text, c]) => h("li", {}, jump(c.line, c.time), " ", text)),
         run.issues.map((i) => h("li", {}, jump(i.line, timeOf(i.line)), " ", i.message,
           i.count > 1 && h("span", { className: "muted" }, ` (${i.count} times)`)))),
-      h("p", { className: "note" }, "Tested every 2 mm with simple shapes, for the clamps and sheet as set below. Forming the sheet, springback, screws, sensors and cables are not included. This does not replace the file check."));
+      h("p", { className: "note" }, `${real ? "Tested on the real shapes, to within about 1 mm," : "A first test on simple shapes, until the detailed model has loaded,"} for the clamps and sheet as set below. Forming the sheet, springback and cables are not included. This does not replace the file check.`));
   }
 
   // --- live --------------------------------------------------------------------
@@ -887,10 +979,10 @@ export async function createSimulation(root, app) {
     cube.turn();
   }
 
+  let looking = null;
   /** Loads in the background: the boxes are shown until it is ready. */
   function showLook() {
-    if (!setup.detailed) return;
-    loadLook().then(arrange, (e) => { console.error(e); toast("The detailed look could not be loaded, so the simple one is shown"); });
+    (looking ??= loadLook()).then(arrange, (e) => { console.error(e); toast("The detailed model could not be loaded, so simple shapes are shown and tested"); });
   }
 
   look("Angle");
@@ -907,6 +999,6 @@ export async function createSimulation(root, app) {
       if (!on) { visible = false; play(false); }
     },
     // For tests and the browser console.
-    inspect: () => ({ pose, run, time, boxes, pairs: allPairs, touching: ui.touching.textContent, calibration, tools, axes, indexAt }),
+    inspect: () => ({ pose, run, tracker, time, boxes, pairs: allPairs, touching: ui.touching.textContent, calibration, tools, axes, indexAt }),
   };
 }

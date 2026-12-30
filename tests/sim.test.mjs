@@ -121,3 +121,51 @@ test("G92 changes what later positions mean", () => {
   assert.equal(end(r)[0], 15);
   assert.equal(r.issues.length, 1);
 });
+
+// precise.js imports another module, so it is loaded with that address filled in.
+const text = async (name) => readFile(new URL(`../adam/web/sim/${name}`, import.meta.url), "utf8");
+const asUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
+const { boxTriangles, solidPairs, solidsOf, treeOf, walk } = await import(asUrl(
+  (await text("precise.js")).replace('"./collide.js"', `"${asUrl(await text("collide.js"))}"`)));
+const solid = (group, triangles) => ({ group, tree: treeOf(triangles), at: [0, 0, 0] });
+const ball = (x, y, z, r, n = 48) => {
+  const p = (i, j) => { const [a, b] = [2 * Math.PI * i / n, Math.PI * j / n]; return [x + r * Math.sin(b) * Math.cos(a), y + r * Math.sin(b) * Math.sin(a), z + r * Math.cos(b)]; };
+  const out = [];
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) out.push(...p(i, j), ...p(i + 1, j), ...p(i + 1, j + 1), ...p(i, j), ...p(i + 1, j + 1), ...p(i, j + 1));
+  return Float32Array.from(out);
+};
+const walked = (r, solids, travel = []) => {
+  const found = new Map();
+  for (const _ of walk(r, (p) => p, solidPairs(solids, travel), found));
+  return [...found.values()];
+};
+
+test("real shapes collide where they really meet, not where their boxes do", () => {
+  const post = solid("frame", ball(100, 0, 0, 20));
+  const tip = solid("top_tool", ball(0, 0, 0, 10));
+  const straight = walked(run("G90\nG1 Z0 F3000\nG1 X200"), [post, tip]);
+  assert.equal(straight.length, 1);
+  assert.equal(straight[0].line, 3);
+  assert.ok(Math.abs((straight[0].time - 1) * 50 - 70) < 1, `met at X${(straight[0].time - 1) * 50}, not X70`);
+  assert.ok(Math.hypot(straight[0].where[0][0] - 10, straight[0].where[0][1], straight[0].where[0][2]) < 3);
+  // Passing the corner: the boxes overlap here, the balls stay 1 mm apart.
+  assert.equal(walked(run("G90\nG1 Z21.93 F3000\nG1 Y21.93\nG1 X200"), [post, tip]).length, 0);
+  assert.equal(walked(run("G90\nG1 Z20 F3000\nG1 Y20\nG1 X200"), [post, tip]).length, 1);
+});
+
+test("real shapes: a thin sheet is not jumped over, and a rail does not count", () => {
+  const sheet = solid("sheet", boxTriangles([-50, -50, 0, 50, 50, 0.5]));
+  const hits = walked(run("G90\nG1 X0 F3000\nG1 Z-50\nG1 Z50"), [sheet, solid("top_tool", ball(0, 0, 0, 3))]);
+  assert.equal(hits[0].count, 2);
+  const rail = solid("top_y", boxTriangles([0, 0, 0, 200, 10, 10]));
+  const block = solid("top_y", boxTriangles([190, 5, 0, 200, 80, 10]));
+  const carriage = solid("top_x", boxTriangles([0, 5, 2, 60, 60, 8]));
+  const travel = [0, 70, 140].map((x) => [x, 0, 0, 0, 0, 0]);
+  const crash = walked(run("G90\nG1 X100 F3000\nG1 X140"), [rail, block, carriage], travel);
+  assert.deepEqual(crash.map((c) => [c.b, c.line]).concat(crash.map((c) => c.a === carriage || c.b === carriage)), [[crash[0].b, 3], true]);
+});
+
+test("triangles are sorted into separate solids", () => {
+  const two = Float32Array.from([...boxTriangles([0, 0, 0, 1, 1, 1]), ...boxTriangles([5, 0, 0, 6, 1, 1])]);
+  assert.deepEqual(solidsOf(two, null).map((s) => s.length / 9), [12, 12]);
+});
