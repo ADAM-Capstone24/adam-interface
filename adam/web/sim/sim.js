@@ -19,8 +19,11 @@ G1 Z5 W-20 F600
 G28
 `;
 const DRAFT = "adam-sandbox";
+const LOOK = "adam-look";
 const BIGGEST = 5e6;
 const HIT = new THREE.MeshStandardMaterial({ color: 0xe0281a, emissive: 0x7a0d05 });
+// Over the detailed look a colliding box is drawn as a red haze around the part
+const HAZE = new THREE.MeshStandardMaterial({ color: 0xe0281a, emissive: 0x7a0d05, transparent: true, opacity: 0.6, depthWrite: false });
 
 const readable = (name) => name.replace(/^frame_cal_/, "calibration station ").replace(/^toggle_(\d+)_.*/, "clamp $1")
   .replace(/^(top|bottom)_tool$/, "$1 tool").replace(/^sheet_.*/, "sheet edge").replaceAll("_", " ");
@@ -90,6 +93,32 @@ export async function createSimulation(root, app) {
     parts.push({ mesh, name: named.name, group: group?.name ?? "frame" });
   });
 
+  /** The detailed look: drawn in place of the boxes, which stay in the scene for
+   *  the collision test. Its parts hang under the same named nodes. */
+  const look3d = [];
+  async function loadLook() {
+    if (look3d.length || !kin.look) return;
+    const detailed = inner(await load(kin.look.file));
+    const meshes = [];
+    detailed.traverse((o) => { if (o.isMesh) meshes.push(o); });
+    for (const mesh of meshes) {
+      let owner = mesh.parent;
+      let top = mesh;   // a part with several materials arrives as a group of meshes
+      while (owner !== detailed && !(owner.name && model.getObjectByName(owner.name))) { top = owner; owner = owner.parent; }
+      const target = model.getObjectByName(owner.name) ?? model;
+      if (top.parent !== owner) continue;   // already moved with its group
+      target.add(top);
+      if (top.name.startsWith(kin.calibration_station.node_prefix)) station.push({ object: top, base: top.position.clone() });
+    }
+    for (const mesh of meshes) {
+      let group = mesh;
+      while (group && !groups.has(group.name) && !/^toggle_\d+$/.test(group.name)) group = group.parent;
+      mesh.material = mesh.material.clone();
+      mesh.raycast = () => {};   // clicks are tested on the boxes
+      look3d.push({ mesh, group: group?.name ?? "frame" });
+    }
+  }
+
   const tools = ["top", "bottom"].map((side) => {
     const holder = new THREE.Group();
     if (side === "bottom") holder.rotation.x = Math.PI;
@@ -129,7 +158,8 @@ export async function createSimulation(root, app) {
 
   // --- state -----------------------------------------------------------------
   const setup = { sheet: true, size: [...kin.sheet.size_mm], thickness: kin.sheet.thickness_mm.default,
-    bar: bar.home, door: door.home, solid: true };
+    bar: bar.home, door: door.home, solid: true,
+    detailed: Boolean(kin.look) && localStorage.getItem(LOOK) !== "simple" };
   const own = (letter) => calibration.axes[letter] ?? {};
   const travel = (a) => [own(a.letter).start ?? a.limits[0], own(a.letter).end ?? a.limits[1]];
   const shift = (a) => own(a.letter).shift ?? 0;
@@ -211,12 +241,15 @@ export async function createSimulation(root, app) {
     sheet.visible = setup.sheet;
     sheet.scale.set(setup.size[0], setup.size[1], setup.thickness);
     sheet.position.set(x, front + setup.size[1] / 2, kin.sheet.bottom_face_cad_z + setup.thickness / 2);
-    for (const p of parts) {
-      if (!p.group.startsWith("frame") && p.group !== "box_door") continue;
-      p.mesh.userData.normal.transparent = !setup.solid;
-      p.mesh.userData.normal.opacity = setup.solid ? 1 : 0.12;
-      p.mesh.userData.normal.depthWrite = setup.solid;
-      p.mesh.userData.normal.needsUpdate = true;
+    const detailed = setup.detailed && look3d.length > 0;
+    for (const p of parts) p.mesh.userData.normal.visible = !detailed;
+    for (const p of look3d) p.mesh.visible = detailed;
+    for (const [group, material] of [...parts.map((p) => [p.group, p.mesh.userData.normal]), ...look3d.map((p) => [p.group, p.mesh.material])]) {
+      if (group !== "frame" && group !== "box_door") continue;
+      material.transparent = !setup.solid;
+      material.opacity = setup.solid ? 1 : 0.12;
+      material.depthWrite = setup.solid;
+      material.needsUpdate = true;
     }
     clampCount();
     measure();
@@ -271,7 +304,7 @@ export async function createSimulation(root, app) {
       if (!hit(pair, offset)) continue;
       names.add(`${readable(pair[0].name)} and ${readable(pair[1].name)}`);
       for (const item of pair) {
-        (item.mesh ?? item.object)?.traverse((o) => { if (o.isMesh) { o.material = HIT; marked.push(o); } });
+        (item.mesh ?? item.object)?.traverse((o) => { if (o.isMesh) { o.material = item.mesh && setup.detailed && look3d.length ? HAZE : HIT; marked.push(o); } });
       }
     }
     const list = [...names];
@@ -620,6 +653,11 @@ export async function createSimulation(root, app) {
       return [h("label", { className: "slide" }, h("span", {}, `${label} tip radius`), select),
         bounded(`${label} further out (mm)`, 0, low, high, 0.1, (v) => { t.out = v; })];
     }),
+    kin.look && tick("Detailed look (turn off on slow devices)", setup.detailed, (v) => {
+      setup.detailed = v;
+      try { localStorage.setItem(LOOK, v ? "detailed" : "simple"); } catch { /* not kept */ }
+      if (v) showLook();
+    }),
     tick("See through the frame", false, (v) => (setup.solid = !v)),
     h("div", { className: "row small" }, h("span", {}, "Electrical box door"), ui.doorState, ui.door));
 
@@ -712,10 +750,17 @@ export async function createSimulation(root, app) {
     renderer.render(scene, camera);
   }
 
+  /** Loads in the background: the boxes are shown until it is ready. */
+  function showLook() {
+    if (!setup.detailed) return;
+    loadLook().then(arrange, (e) => { console.error(e); toast("The detailed look could not be loaded, so the simple one is shown"); });
+  }
+
   look("Angle");
   listFiles();
   arrange();
   seek(0);
+  showLook();
 
   return {
     live(state) { liveState = state; followLive(); },
