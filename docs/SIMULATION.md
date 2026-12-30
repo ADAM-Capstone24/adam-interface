@@ -3,9 +3,12 @@
 A 3D model of the machine that runs in your browser. It never moves the real machine.
 
 ## Use it
-- **G-code:** write or open a program and press **Run in 3D**. Play, pause or drag the slider, and click a line number to jump to it. **Save to Files** sends it through the normal file check, so it can run on the machine.
-- **Live machine:** the model follows the positions the Duet reports.
-- **Sheet, clamps and tools:** mount a sheet, set its size, open clamps (all, or click one), move the sliding bar, flip a tool, slide it in its holder, open the electrical box.
+- **Command line:** type G-code in the box under the model and press Enter. The model runs it from where the program ends, and the line is added to the **Program** on the right. Lines sent while the model moves wait their turn. A line that is not understood is not added. The up arrow brings back earlier lines, and **Undo** removes the last one.
+- **Program:** edit or delete lines freely, then press **Run from start**. It is remembered in your browser. Play, pause or drag the slider, and click a line number in the results to jump to it.
+- **Saved files:** open a file from Files, or run one after the program with `M98 P"part.gcode"`. The folder, capitals and extension do not matter. Afterwards the positioning mode, units and feed rate return to what they were.
+- **Save to Files** sends the program through the normal file check, so it can run on the machine. Files called with M98 are copied into it, because the file check does not allow M98.
+- **Follow the machine:** the model copies the positions the Duet reports, to watch a job from anywhere. The axes must be homed first. It also works with the simulated Duet.
+- **Clamps** opens or closes all clamps; click a clamp in the model for only that one. The panel sets the sheet, the rear clamp bar, the tools and the electrical box door.
 
 ## Coordinates
 Zero is the front-left corner of the 300 x 300 mm forming area, on the clamp plate surface. X/U right, Y/V back and Z/W up are positive. The sheet lies on Z0. Pressing down is negative Z.
@@ -14,6 +17,8 @@ A program starts, and `G28` goes, to X0 Y0 U0 V0 with both tools fully retracted
 
 ## What the collision test covers
 Both gantries and tools against the frame, clamps, sheet edges, electrical box, calibration station and each other, every 2 mm along the program. Shapes are simplified.
+
+Within one gantry, parts that touch over the whole travel, such as a carriage on its rail, are ignored. Any other contact counts.
 
 It does not cover the sheet being formed, springback, screws, limit sensors, cables or lost steps. It is separate from the file check, which still does not test collisions.
 

@@ -28,6 +28,8 @@ Stated by the project owner on 2026-12-25 (two messages). Assumptions and propos
 - The 3D model must work as a digital twin: the owner will measure where each axis really starts, ends and has its zero, and set that in the interface.
 - The calibration station in the CAD is missing parts. CAD changes must be easy to bring into the interface and onto the Pis.
 
+Requested on 2026-12-29 for the Simulation page: type G-code line by line and see each line run at once, with every line kept in an editable program; call saved files with M98 as on a Duet; open files from the Files page; dark mode; clamps opened and closed with one button near the views, the electrical box less prominent.
+
 ## Network
 - GL.iNet AX3000 Wi-Fi 6 router sits between the main internet and a machine subnetwork.
 - Duet: Ethernet to the router. Raspberry Pi: Wi-Fi to the router.

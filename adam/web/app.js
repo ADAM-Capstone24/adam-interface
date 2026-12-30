@@ -70,7 +70,7 @@ function connect() {
       loadUpdate();
     }
     if (data.type === "state") { state = data.state; render(); simulation?.live(state); }
-    if (data.type === "files") { files = data.files; runs = data.runs; renderFiles(); renderRuns(); }
+    if (data.type === "files") { files = data.files; runs = data.runs; renderFiles(); renderRuns(); simulation?.files(); }
     if (data.type === "log") renderLog(data.entries);
   };
   ws.onclose = (event) => {
@@ -557,6 +557,24 @@ $("home-all").onclick = async () => {
   if (await ask("Home all axes?", ["All axes will move. Make sure the machine is clear."], "Home all")) act("home", { axes: [] });
 };
 
+// Light or dark. Until someone chooses, the page follows the device's setting.
+const dark = matchMedia("(prefers-color-scheme: dark)");
+function showTheme() {
+  const isDark = (document.documentElement.style.colorScheme || (dark.matches ? "dark" : "light")) === "dark";
+  $("theme").textContent = isDark ? "☀" : "☾";
+  $("theme").title = isDark ? "Switch to light mode" : "Switch to dark mode";
+  $("theme").setAttribute("aria-label", $("theme").title);
+  return isDark;
+}
+$("theme").onclick = () => {
+  const next = showTheme() ? "light" : "dark";
+  document.documentElement.style.colorScheme = next;
+  try { localStorage.setItem("adam-theme", next); } catch { /* not kept, still works now */ }
+  showTheme();
+};
+dark.addEventListener("change", showTheme);
+showTheme();
+
 // The 3D page is large, so it loads the first time it is opened.
 let simulation = null;
 let simulationLoading = false;
@@ -567,7 +585,7 @@ async function showSimulation(visible) {
     try {
       const { createSimulation } = await import("./sim/sim.js");
       simulation = await createSimulation($("simulation"), {
-        h, call, toast, segments, maxFeed: () => motion?.max_feed ?? 3000, loggedIn: () => Boolean(state?.you.name),
+        h, call, toast, segments, ask, files: () => files, maxFeed: () => motion?.max_feed ?? 3000, loggedIn: () => Boolean(state?.you.name),
         save: (name, text) => upload(new File([text], name, { type: "text/plain" })),
       });
       simulation.live(state);

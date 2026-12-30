@@ -10,8 +10,6 @@ const CHAIN = {      // which axes (by position in XYZUVW) carry each group
   top_y: [1], top_x: [0, 1], top_z: [0, 1, 2], top_tool: [0, 1, 2],
   bottom_v: [4], bottom_u: [3, 4], bottom_w: [3, 4, 5], bottom_tool: [3, 4, 5],
 };
-const NEIGHBOURS = new Set(["top_y top_x", "top_x top_z", "top_z top_tool",
-  "bottom_v bottom_u", "bottom_u bottom_w", "bottom_w bottom_tool"]);
 
 export function shiftOf(group, offset) {
   const s = [0, 0, 0];
@@ -61,8 +59,11 @@ function toolsHit(a, s, b, t) {
     && widest(a.rings, z - s[2], z - s[2]) + widest(b.rings, z - t[2], z - t[2]) > d + 0.01);
 }
 
-/** Every pair that could touch at all. */
-export function pairs(parts, tools) {
+/** Every pair that could touch at all. `travel` is a few sets of offsets, such as
+ *  both ends of travel and the middle. Parts of one gantry that touch at all of
+ *  them slide on or are fixed to each other, like a carriage on its rail, so
+ *  they are left out. Any other contact within a gantry counts. */
+export function pairs(parts, tools, travel = []) {
   const items = [...parts, ...tools.map((t) => ({ ...t, group: `${t.side}_tool`, name: `${t.side}_tool` }))];
   const found = [];
   for (const a of items) {
@@ -70,8 +71,10 @@ export function pairs(parts, tools) {
     for (const b of items) {
       if (a === b || a.group === b.group) continue;
       if (CHAIN[b.group] && a.group > b.group) continue;   // both move: take each pair once
-      if (NEIGHBOURS.has(`${a.group} ${b.group}`) || NEIGHBOURS.has(`${b.group} ${a.group}`)) continue;
-      found.push(a.rings || !b.rings ? [a, b] : [b, a]);   // a tool goes first
+      const pair = a.rings || !b.rings ? [a, b] : [b, a];   // a tool goes first
+      const together = a.group.split("_")[0] === b.group.split("_")[0];
+      if (together && travel.length && travel.every((offset) => hit(pair, offset))) continue;
+      found.push(pair);
     }
   }
   return found;

@@ -199,6 +199,13 @@ def test_preview_picture(rig):
     assert rig.client.get("/api/files/none/preview.png").status_code == 404
 
 
+def test_file_content_for_the_simulation(rig):
+    rig.login()
+    file = rig.upload(GOOD)
+    assert rig.client.get(f"/api/files/{file['id']}/content").text == GOOD
+    assert rig.client.get("/api/files/none/content").status_code == 404
+
+
 def test_bad_uploads(rig):
     headers = {"X-Adam": "1"}
     assert rig.client.post("/api/files?name=a.gcode", content="G1", headers=headers).status_code == 401
