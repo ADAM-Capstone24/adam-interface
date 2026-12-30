@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from . import config
 from .control import Control, Refused
 from .duet import Duet, DuetError
+from .homing import MAX_CHARS, NAMES, HomingError, HomingStore, Script
 from .library import EXTENSIONS, Library, safe_name
 from .simulation import Calibration, CalibrationError, CalibrationStore
 from .updates import UpdateError, Updates
@@ -72,6 +73,7 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
     failures: list[float] = []
     updates = app_updates or Updates(data)
     calibration = CalibrationStore(data)
+    homing = HomingStore(data)
     max_viewers = cfg["server"]["max_viewers"]
     max_upload = cfg["server"]["max_upload_mb"] * 1024 * 1024
 
@@ -111,6 +113,10 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
 
     @app.exception_handler(CalibrationError)
     async def calibration_error(request, exc):
+        return JSONResponse({"detail": str(exc)}, 422)
+
+    @app.exception_handler(HomingError)
+    async def homing_error(request, exc):
         return JSONResponse({"detail": str(exc)}, 422)
 
     @app.middleware("http")
@@ -237,6 +243,23 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
         return updates.info()
 
     # --- 3D model --------------------------------------------------------------
+    @app.get("/api/homing")
+    async def read_homing():
+        return homing.read()
+
+    @app.post("/api/homing")
+    async def write_homing(body: Script, me=Operator):
+        saved = homing.write(body)
+        library().log(me["name"], f"{'Reset' if body.text is None else 'Changed'} "
+                                  f"{body.name} for the simulation")
+        return saved
+
+    @app.get("/api/homing/duet/{name}")
+    async def duet_homing(name: str, me=Operator):
+        if name not in NAMES:
+            raise HTTPException(404)
+        return {"text": await control().read_script(name, MAX_CHARS)}
+
     @app.get("/api/calibration")
     async def read_calibration():
         return calibration.read()

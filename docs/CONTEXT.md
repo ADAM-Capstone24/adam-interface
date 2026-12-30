@@ -51,6 +51,12 @@ Requested on 2026-12-27:
 - Several tool tips of different sizes, each with its own zero, that can be added in the interface; the gantries do not change
 - A simulator built from Onshape CAD, exported as a single GLB file with one global origin, used three ways: collision check of a whole file before printing; following the machine live while printing (web page, perhaps the HMI); and a separate Sandbox tab for writing and testing G-code, which also serves as a digital twin before the machine exists
 
+Requested on 2026-12-29 for the Simulation page:
+- The look of a CAD program: dark outlines, and the machine as it really looks (for example real extrusion profiles), as long as it does not slow things down
+- Cut-open views, but tucked away in a dropdown. No part labels and no part names when pointing: it is a simulation
+- A sent G-code line stays in the box, to send again
+- A Home button in the 3D view that runs a homing script, as on the Duet, with the scripts in one known place
+
 Wanted, later:
 - Camera feed (probably USB, not selected), active only while someone watches
 - G-code path visualisation

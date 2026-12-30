@@ -3,17 +3,31 @@
 A 3D model of the machine that runs in your browser. It never moves the real machine.
 
 ## Use it
-- **Command line:** type G-code in the box under the model and press Enter. The model runs it from where the program ends, and the line is added to the **Program** on the right. Lines sent while the model moves wait their turn. A line that is not understood is not added. The up arrow brings back earlier lines, and **Undo** removes the last one.
+- **Command line:** type G-code in the box under the model and press Enter. The model runs it from where the program ends, and the line is added to the **Program** on the right. Lines sent while the model moves wait their turn. A line that is not understood is not added. The line stays in the box, so **Send** runs it again. The up arrow brings back earlier lines, and **Undo** removes the last one from the program.
+- **Home**, at the top left of the model, runs the homing script and adds `G28` to the program. See Homing below.
 - **Program:** edit or delete lines freely, then press **Run from start**. It is remembered in your browser. Play, pause or drag the slider, and click a line number in the results to jump to it.
 - **Saved files:** open a file from Files, or run one after the program with `M98 P"part.gcode"`. The folder, capitals and extension do not matter. Afterwards the positioning mode, units and feed rate return to what they were.
 - **Save to Files** sends the program through the normal file check, so it can run on the machine. Files called with M98 are copied into it, because the file check does not allow M98.
 - **Follow the machine:** the model copies the positions the Duet reports, to watch a job from anywhere. The axes must be homed first. It also works with the simulated Duet.
+- **View:** click a face of the cube to look from that side, **Angle** for the normal view, **Fit** to bring the whole machine back. **Cut open** removes part of the machine at the plane you set; cut parts are hatched. It changes the picture only, not the collision test.
 - **Clamps** opens or closes all clamps; click a clamp in the model for only that one. The panel sets the sheet, the rear clamp bar, the tools and the electrical box door.
 
 ## Coordinates
 Zero is the front-left corner of the 300 x 300 mm forming area, on the clamp plate surface. X/U right, Y/V back and Z/W up are positive. The sheet lies on Z0. Pressing down is negative Z.
 
-A program starts, and `G28` goes, to X0 Y0 U0 V0 with both tools fully retracted. The real homing positions are not known yet.
+A program starts at X0 Y0 U0 V0 with both tools fully retracted.
+
+## Homing
+Homing works as on the Duet: `G28` runs `homeall.g`, and `G28 X` runs `homex.g`. The files are under **Homing scripts** on the page. Log in to change them; **Use default** goes back.
+
+- `G1 H1 X-600` moves X until its endstop. The model takes that to be the end of the axis travel, so set the travel in the calibration. If the move is too short to get there, the page says so.
+- `M98 P"homez.g"` inside `homeall.g` works. Conditions and variables (`if`, `var`, `{...}`) are not understood and are reported.
+- The default scripts are assumed, because the real endstop positions are not known yet: both tools retract, then X, Y, U and V go to their low end and to zero.
+- **Read from the Duet** copies the machine's own script into the page, so you can try it on the model before homing the machine. It needs a connected, idle Duet. Nothing is ever written to the Duet.
+
+Changed scripts are kept on that Pi in `/var/lib/adam-interface/homing/`, and updates do not touch them. The defaults are in `adam/homing/`.
+
+These scripts move the model only. On the real machine, **Home all** on the Control page sends `G28`, and the Duet runs the scripts in its own `sys` folder.
 
 ## The two looks
 The page draws a tidied version of the real CAD (`machine_look.glb`, about 8 MB) and keeps the simple boxes (`machine.glb`) hidden for the collision test. The boxes show first and are replaced once the detailed file has loaded. A part that touches something gets a red haze in the size of its box. On a slow device, turn off **Detailed look**; the choice is remembered in that browser. The drawing is done by the device showing the page, not the Pi.

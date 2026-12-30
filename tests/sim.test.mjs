@@ -28,7 +28,7 @@ test("arcs go the right way round", () => {
 });
 
 test("travel ends stop the model, and odd lines are reported", () => {
-  const r = run("G90\nG1 X999 F600\nhello\nG92 X0\nM106");
+  const r = run("G90\nG1 X999 F600\nhello\nG93\nM106");
   assert.equal(end(r)[0], 300);
   assert.deepEqual(r.issues.map((i) => i.line), [2, 3, 4, 5]);
 });
@@ -93,4 +93,31 @@ test("M98 problems are reported on the line that called", async () => {
   assert.match((await expand("M98", read)).problems[0].message, /needs a file name/);
   assert.deepEqual((await expand('M98 P"outer.g"', read)).problems, []);
   assert.equal((await expand("; M98 P\"none.g\"\nM980", read)).problems.length, 0);
+});
+
+const HOMING = new Map([["homeall.g", 'G91\nG1 H1 Z500 F3000\nM98 P"homex.g"\nG90'], ["homex.g", "G91\nG1 H1 X-500 Y-50 F600\nG1 X5\nM999"], ["homeu.g", "G91\nG1 H1 U-20 F600"]]);
+const homed = async (text, scripts = HOMING) => {
+  const whole = await expand(text, async () => null, scripts);
+  return { whole, run: simulate(whole.text.join("\n"), { limits, park: [0, 0, 50, 0, 0, -50], maxFeed: 3000, numbers: whole.lines, places: whole.places }) };
+};
+
+test("G28 runs the homing scripts, each axis up to its own endstop", async () => {
+  const { run: r } = await homed("G90\nG28\nG1 Y10 F600");
+  assert.deepEqual(end(r), [-95, 10, 300, 0, 0, -50]);   // Y was 50 lower; absolute again afterwards
+  assert.deepEqual(r.issues.map((i) => i.message), ["homex.g, line 2: Y does not reach its endstop with this move", "homex.g, line 4: M999 is not simulated"]);
+  assert.equal(r.issues[0].line, 2);
+  const one = await homed("G28 U");
+  assert.equal(end(one.run)[3], -20);
+  assert.match(one.run.issues[0].message, /^homeu.g, line 2: U does not reach/);
+});
+
+test("without scripts G28 is left alone, and missing ones are reported", async () => {
+  assert.deepEqual((await homed("G28", null)).whole.text, ["G28"]);
+  assert.match((await homed("G28 V")).whole.problems[0].message, /homev.g/);
+});
+
+test("G92 changes what later positions mean", () => {
+  const r = run("G90\nG1 X10 F600\nG92 X0\nG1 X5");
+  assert.equal(end(r)[0], 15);
+  assert.equal(r.issues.length, 1);
 });

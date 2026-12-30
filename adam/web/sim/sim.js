@@ -3,6 +3,7 @@
 import * as THREE from "../vendor/three.js";
 import { LETTERS, expand, simulate, indexAt, poseAt } from "./gcode.js";
 import { hit, pairs, sweep } from "./collide.js";
+import { EDGE, createCube, createSection, edgesOf } from "./cad.js";
 
 const MODEL = new URL("./model/", import.meta.url);
 const EXAMPLE = `; Both tools follow a square, 1 mm of sheet between them
@@ -44,6 +45,8 @@ export async function createSimulation(root, app) {
   const [machine, ...toolScenes] = await Promise.all([load(kin.glb.file), ...kin.tools.files.map((t) => load(t.file))]);
   let calibration = { axes: {}, station: {} };
   try { calibration = await json("/api/calibration"); } catch (e) { toast(`${e.message}. Using the CAD values.`); }
+  let scripts = [];   // the homing scripts kept on the Pi
+  try { scripts = await json("/api/homing"); } catch (e) { toast(`${e.message}. G28 goes straight to the start position.`); }
 
   // --- scene: millimetres with Z up, as in the CAD ---------------------------
   const scene = new THREE.Scene();
@@ -92,6 +95,20 @@ export async function createSimulation(root, app) {
     mesh.userData.normal = mesh.material;
     parts.push({ mesh, name: named.name, group: group?.name ?? "frame" });
   });
+  /** Faces step back a little so that the edges on them stay clear. */
+  const flat = (material) => {
+    Object.assign(material, { metalness: 0, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+    return material;
+  };
+  const camera = new THREE.PerspectiveCamera(35, 1, 20, 12000);
+  camera.up.set(0, 0, 1);
+  const section = createSection(camera);
+  scene.add(section.lines);
+  for (const p of parts) {
+    flat(p.mesh.material).color.lerp(new THREE.Color(0xffffff), 0.35);
+    p.edges = edgesOf(p.mesh.geometry);
+    p.mesh.add(p.edges);
+  }
 
   /** The detailed look: drawn in place of the boxes, which stay in the scene for
    *  the collision test. Its parts hang under the same named nodes. */
@@ -100,7 +117,7 @@ export async function createSimulation(root, app) {
     if (look3d.length || !kin.look) return;
     const detailed = inner(await load(kin.look.file));
     const meshes = [];
-    detailed.traverse((o) => { if (o.isMesh) meshes.push(o); });
+    detailed.traverse((o) => { if (o.isMesh || o.isLineSegments) meshes.push(o); });
     for (const mesh of meshes) {
       let owner = mesh.parent;
       let top = mesh;   // a part with several materials arrives as a group of meshes
@@ -115,8 +132,10 @@ export async function createSimulation(root, app) {
       while (group && !groups.has(group.name) && !/^toggle_\d+$/.test(group.name)) group = group.parent;
       mesh.material = mesh.material.clone();
       mesh.raycast = () => {};   // clicks are tested on the boxes
+      if (mesh.isMesh) flat(mesh.material); else { mesh.material = new THREE.LineBasicMaterial({ color: EDGE }); mesh.renderOrder = 2; }
       look3d.push({ mesh, group: group?.name ?? "frame" });
     }
+    cut();
   }
 
   const tools = ["top", "bottom"].map((side) => {
@@ -130,7 +149,7 @@ export async function createSimulation(root, app) {
       object.traverse((mesh) => {
         if (!mesh.isMesh) return;
         mesh.material = mesh.material.clone();
-        mesh.userData.normal = mesh.material;
+        mesh.userData.normal = flat(mesh.material);
         const p = mesh.geometry.attributes.position;
         const v = new THREE.Vector3();
         for (let k = 0; k < p.count; k++) {
@@ -139,14 +158,18 @@ export async function createSimulation(root, app) {
           profile.set(z, Math.max(profile.get(z) ?? 0, Math.hypot(v.x, v.y)));
         }
       });
+      const meshes = [];
+      object.traverse((o) => { if (o.isMesh) meshes.push(o); });
+      for (const mesh of meshes) mesh.add(edgesOf(mesh.geometry));
       holder.add(object);
-      return { ...file, object, rings: [...profile].sort((a, b) => a[0] - b[0]) };
+      return { ...file, object, meshes, rings: [...profile].sort((a, b) => a[0] - b[0]) };
     });
     return { side, holder, variants, chosen: 0, out: 0, mount: kin.tools.mount[side].point_cad_mm };
   });
 
   const sheet = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1),
     new THREE.MeshStandardMaterial({ color: 0xc9d3da, metalness: 0.3, roughness: 0.5, transparent: true, opacity: 0.55, depthWrite: false }));
+  sheet.add(edgesOf(sheet.geometry));
   scene.add(sheet);
   const paths = [0x2b8fd0, 0xd98324].map((color) => {
     const line = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color, depthTest: false }));
@@ -186,19 +209,52 @@ export async function createSimulation(root, app) {
   let dirty = true;
 
   // --- drawing ---------------------------------------------------------------
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, stencil: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.domElement.setAttribute("role", "img");
   renderer.domElement.setAttribute("aria-label", "3D model of the machine");
-  const camera = new THREE.PerspectiveCamera(35, 1, 20, 12000);
-  camera.up.set(0, 0, 1);
+  renderer.localClippingEnabled = true;
   const orbit = new THREE.OrbitControls(camera, renderer.domElement);
   orbit.addEventListener("change", () => (dirty = true));
-  const VIEWS = { Angle: [-1200, -1850, 1050], Front: [0, -2500, 0], Side: [2500, 0, 0], Back: [900, 2500, 300], Top: [0, -1, 2500] };
+  const VIEWS = { Angle: [-1200, -1850, 1050], Front: [0, -2500, 0], Back: [0, 2500, 0], Left: [-2500, 0, 0], Right: [2500, 0, 0],
+    Top: [0, -1, 2500], Bottom: [0, -1, -2500] };
   function look(name) {
     orbit.target.set(160, 300, 40);
     camera.position.set(...VIEWS[name]).add(orbit.target);
     orbit.update();
+    dirty = true;
+  }
+
+  /** Bring the whole machine back into view without turning it. */
+  function fit() {
+    const way = camera.position.clone().sub(orbit.target).setLength(2450);
+    orbit.target.set(160, 300, 40);
+    camera.position.copy(orbit.target).add(way);
+    orbit.update();
+    dirty = true;
+  }
+
+  // Solid parts as drawn now, and the simple shapes a click is tested on
+  const drawn = () => [...(setup.detailed && look3d.length ? look3d.filter((p) => p.mesh.isMesh) : parts).map((p) => p.mesh),
+    ...tools.flatMap((t) => t.variants[t.chosen].meshes), ...(setup.sheet ? [sheet] : [])];
+  const solids = () => [...parts.map((p) => p.mesh), ...tools.flatMap((t) => t.variants[t.chosen].meshes), ...(setup.sheet ? [sheet] : [])];
+  const first = (ray) => ray.intersectObjects(solids(), false).find((f) => !section.hides(f.point));
+  function pointed(e) {
+    const r = renderer.domElement.getBoundingClientRect();
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), camera);
+    return first(ray)?.object;
+  }
+
+  /** Put the cut plane in place on everything except the tool paths. */
+  function cut() {
+    section.place();
+    for (const m of [HIT, HAZE]) section.apply(m);
+    const all = [sheet, ...parts.map((p) => p.mesh), ...look3d.map((p) => p.mesh), ...tools.flatMap((t) => t.variants.flatMap((v) => v.meshes))];
+    for (const o of all) {
+      section.apply(o.userData.normal ?? o.material);
+      for (const c of o.children) if (c.isLineSegments) section.apply(c.material);
+    }
     dirty = true;
   }
 
@@ -242,9 +298,9 @@ export async function createSimulation(root, app) {
     sheet.scale.set(setup.size[0], setup.size[1], setup.thickness);
     sheet.position.set(x, front + setup.size[1] / 2, kin.sheet.bottom_face_cad_z + setup.thickness / 2);
     const detailed = setup.detailed && look3d.length > 0;
-    for (const p of parts) p.mesh.userData.normal.visible = !detailed;
+    for (const p of parts) p.mesh.userData.normal.visible = p.edges.visible = !detailed;
     for (const p of look3d) p.mesh.visible = detailed;
-    for (const [group, material] of [...parts.map((p) => [p.group, p.mesh.userData.normal]), ...look3d.map((p) => [p.group, p.mesh.material])]) {
+    for (const [group, material] of [...parts.flatMap((p) => [[p.group, p.mesh.userData.normal], [p.group, p.edges.material]]), ...look3d.map((p) => [p.group, p.mesh.material])]) {
       if (group !== "frame" && group !== "box_door") continue;
       material.transparent = !setup.solid;
       material.opacity = setup.solid ? 1 : 0.12;
@@ -304,7 +360,7 @@ export async function createSimulation(root, app) {
       if (!hit(pair, offset)) continue;
       names.add(`${readable(pair[0].name)} and ${readable(pair[1].name)}`);
       for (const item of pair) {
-        (item.mesh ?? item.object)?.traverse((o) => { if (o.isMesh) { o.material = item.mesh && setup.detailed && look3d.length ? HAZE : HIT; marked.push(o); } });
+        (item.mesh ?? item.object)?.traverse((o) => { if (o.isMesh && !o.userData.isCap) { o.material = item.mesh && setup.detailed && look3d.length ? HAZE : HIT; marked.push(o); } });
       }
     }
     const list = [...names];
@@ -332,9 +388,9 @@ export async function createSimulation(root, app) {
   }
 
   async function prepare(text) {
-    const whole = await expand(text, read);
+    const whole = await expand(text, read, scripts.length ? new Map(scripts.map((s) => [s.name, s.text])) : null);
     const limits = Object.fromEntries(axes.map((a) => [a.letter, travel(a)]));
-    const next = simulate(whole.text.join("\n"), { limits, park: park(), maxFeed: app.maxFeed(), numbers: whole.lines });
+    const next = simulate(whole.text.join("\n"), { limits, park: park(), maxFeed: app.maxFeed(), numbers: whole.lines, places: whole.places });
     next.issues.push(...whole.problems.map((p) => ({ ...p, last: p.line, count: 1, skipped: true })));
     next.issues.sort((a, b) => a.line - b.line);
     next.text = text;
@@ -391,7 +447,7 @@ export async function createSimulation(root, app) {
     try { next = await prepare(text); } catch (e) { reply(e.message, true); return false; }
     const said = next.issues.filter((i) => i.last === number);
     const wrong = said.find((i) => i.skipped);
-    if (wrong && !/^\s*M98/i.test(line)) { reply(wrong.message, true); return false; }
+    if (wrong && !/^\s*(M98|G28)/i.test(line)) { reply(wrong.message, true); return false; }
     if (wrong && !next.lines.includes(number)) { reply(wrong.message, true); return false; }
     // Lines sent while the model still moves wait their turn, as on the Duet.
     const first = next.lines.indexOf(number);
@@ -405,12 +461,10 @@ export async function createSimulation(root, app) {
     return true;
   }
 
-  function submit() {
-    const line = ui.command.value.trim();
+  /** The line stays in the box, so Send runs it again. */
+  function submit(line = ui.command.value.trim()) {
     if (!line) return;
-    ui.command.value = "";
-    recall = 0;
-    waiting = waiting.then(() => command(line)).then((ok) => { if (!ok && !ui.command.value) ui.command.value = line; });
+    waiting = waiting.then(() => command(line)).then((ok) => { if (ok && ui.command.value.trim() === line) recall = 1; });
   }
 
   /** Take back the last line and stand where the program then ends. */
@@ -557,7 +611,7 @@ export async function createSimulation(root, app) {
     try { await replace(await read(f.name), f.name); } catch (e) { toast(e.message); }
   } }, "Open");
   const callPicked = h("button", { title: "Runs the file after the current program, with M98", onclick: () => {
-    if (picked()) { ui.command.value = `M98 P"${picked().name}"`; submit(); }
+    if (picked()) submit(`M98 P"${picked().name}"`);
   } }, "Run");
   function listFiles() {
     const files = app.files();
@@ -590,6 +644,52 @@ export async function createSimulation(root, app) {
     } }, "Save to Files")),
     h("p", { className: "note" }, "This only moves the model. To run a program on the machine, save it to Files, where it goes through the normal check. Files called with M98 are copied into the saved program."));
   const live = h("div", { hidden: true }, ui.live);
+  // --- homing scripts ----------------------------------------------------------
+  const homing = h("details", { hidden: !scripts.length });
+  function buildHoming() {
+    let current = scripts[0];
+    const pick = h("select", { "aria-label": "Homing script" }, scripts.map((s) =>
+      h("option", { value: s.name }, `${s.name}: ${s.name === "homeall.g" ? "all axes" : s.name[4].toUpperCase()}`)));
+    const text = h("textarea", { spellcheck: false, rows: 9, "aria-label": "Homing script text" });
+    const state = h("p", { className: "muted", role: "status" });
+    const edited = () => text.value !== current.text;
+    const show = () => { state.textContent = edited() ? "Not saved yet" : current.changed ? "Changed on this Pi" : "Default script"; };
+    const open = (name) => { current = scripts.find((s) => s.name === name); pick.value = name; text.value = current.text; show(); };
+    const send = async (value, said) => {
+      if (!app.loggedIn()) return toast("Log in to change the homing scripts");
+      try { scripts = await app.call("homing", { name: current.name, text: value }); } catch (e) { return toast(e.message); }
+      open(current.name);
+      if (run) { const at = time; try { use(await prepare(run.text)); } catch (e) { return toast(e.message); } play(false); seek(at); }
+      toast(said);
+    };
+    text.oninput = show;
+    pick.onchange = async () => {
+      const next = pick.value;
+      pick.value = current.name;
+      if (!edited() || await app.ask("Leave without saving?", [`Your changes to ${current.name} are lost.`], "Leave")) open(next);
+    };
+    homing.replaceChildren(h("summary", {}, "Homing scripts"),
+      h("p", { className: "note" }, "G28 and the Home button run homeall.g. G28 X runs homex.g, and so on, as on the Duet. G1 H1 moves an axis until its endstop, which the model takes to be the end of its travel."),
+      pick, text, state,
+      h("div", { className: "row" }, h("button", { className: "primary", onclick: () => send(text.value, `${current.name} saved on this Pi`) }, "Save"),
+        h("button", { onclick: async () => {
+          if (!app.loggedIn()) return toast("Log in to read the Duet's scripts");
+          const { name } = current;
+          let got;
+          try { got = await json(`/api/homing/duet/${name}`); } catch (e) { return toast(e.message); }
+          if (name !== current.name) return;
+          text.value = got.text;
+          show();
+          toast(`${name} read from the Duet. Save it to use it here.`);
+        } }, "Read from the Duet"),
+        h("button", { onclick: async () => {
+          if (await app.ask(`Go back to the default ${current.name}?`, ["The version saved on this Pi is removed."], "Use default")) send(null, `${current.name} is the default again`);
+        } }, "Use default")),
+      h("p", { className: "note" }, "These scripts move the model only. The real machine homes with the scripts on the Duet, from the Control page."));
+    open("homeall.g");
+  }
+  if (scripts.length) buildHoming();
+
   const transport = h("div", { className: "transport" }, ui.play, ui.slider, ui.clock, ui.line, ui.speeds);
   const console_ = h("form", { className: "command", onsubmit: (e) => { e.preventDefault(); submit(); } },
     h("div", { className: "line" }, ui.command, h("button", { className: "primary" }, "Send"),
@@ -604,7 +704,7 @@ export async function createSimulation(root, app) {
 
   function setMode(next) {
     mode = next;
-    sandbox.hidden = transport.hidden = console_.hidden = mode !== "gcode";
+    sandbox.hidden = transport.hidden = console_.hidden = homeButton.hidden = mode !== "gcode";
     live.hidden = mode !== "live";
     paths.forEach((p) => (p.visible = mode === "gcode"));
     play(false);
@@ -612,6 +712,7 @@ export async function createSimulation(root, app) {
     followLive();
     dirty = true;
   }
+  const homeButton = h("button", { title: "Runs homeall.g in the model, and adds G28 to the program", onclick: () => submit("G28") }, "Home");
   const modeNames = { "Try G-code": "gcode", "Follow the machine": "live" };
   app.segments(ui.modes, Object.keys(modeNames), "Try G-code", (v) => setMode(modeNames[v]));
   app.segments(ui.speeds, ["1×", "5×", "20×"], "1×", (v) => (speed = parseInt(v, 10)));
@@ -696,13 +797,48 @@ export async function createSimulation(root, app) {
   }
   buildCalibration();
 
+  // --- cut, cube -------------------------------------------------------
+  const origin = kin.machine_frame.origin_in_cad_mm;
+  const whole = new THREE.Box3().setFromObject(model);
+  const cutAt = [0, 1, 2].map((i) => Math.round(origin[i] + (i < 2 ? 150 : 5)));   // through the middle of the forming area
+  const cutSlider = h("input", { type: "range", step: 1, "aria-label": "Where the model is cut", oninput: () => {
+    cutAt[section.axis] = section.at = cutSlider.valueAsNumber + origin[section.axis];
+    showCut();
+  } });
+  const cutValue = h("span", {});
+  const cutRow = h("div", { className: "cut", hidden: true }, cutSlider, cutValue,
+    h("button", { onclick: () => { section.high = !section.high; showCut(); } }, "Other side"));
+  function showCut() {
+    cutValue.textContent = `${"XYZ"[section.axis]} ${Math.round(section.at - origin[section.axis])} mm`;
+    section.place();
+    dirty = true;
+  }
+  const cuts = h("div", { className: "segments" });
+  const cutNames = { Off: -1, Side: 0, Front: 1, Top: 2 };
+  app.segments(cuts, Object.keys(cutNames), "Off", (v) => {
+    section.axis = cutNames[v];
+    cutRow.hidden = section.axis < 0;
+    if (section.axis >= 0) {
+      const i = section.axis;
+      section.at = cutAt[i];
+      section.high = camera.position.getComponent(i) > section.at;   // take away the half nearest to the viewer
+      Object.assign(cutSlider, { min: Math.floor(whole.min.getComponent(i) - origin[i]), max: Math.ceil(whole.max.getComponent(i) - origin[i]), value: section.at - origin[i] });
+      showCut();
+    }
+    cut();
+  });
+
+  const cutMenu = h("details", { className: "menu" }, h("summary", {}, "Cut open"), h("div", {}, cuts, cutRow));
+  const cube = createCube(h, camera, look);
   ui.view.append(renderer.domElement, ui.touching,
-    h("div", { className: "views" }, h("div", {}, Object.keys(VIEWS).map((v) => h("button", { onclick: () => look(v) }, v))), h("div", {}, ui.clamps)));
+    h("div", { className: "tools" }, homeButton, h("button", { onclick: fit, title: "Bring the whole machine into view" }, "Fit"), cutMenu),
+    h("div", { className: "views" }, cube.element, h("button", { onclick: () => look("Angle") }, "Angle"), ui.clamps));
   root.replaceChildren(h("div", { className: "simulation" },
     h("div", { className: "stage" }, ui.view, console_, transport, ui.readout),
     h("div", { className: "panel" },
       h("div", { className: "card" }, ui.modes, sandbox, live),
       h("div", { className: "card" }, settings),
+      h("div", { className: "card" }, homing),
       h("div", { className: "card" }, h("details", {}, h("summary", {}, "Calibration of this machine"), ui.calibration)))));
 
   // A click, as opposed to a drag, on a clamp opens or closes it.
@@ -710,10 +846,7 @@ export async function createSimulation(root, app) {
   renderer.domElement.addEventListener("pointerdown", (e) => (down = [e.clientX, e.clientY]));
   renderer.domElement.addEventListener("pointerup", (e) => {
     if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
-    const r = renderer.domElement.getBoundingClientRect();
-    const ray = new THREE.Raycaster();
-    ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), camera);
-    let object = ray.intersectObject(model, true)[0]?.object;
+    let object = pointed(e);
     while (object && !clamps.some((c) => c.root === object)) object = object.parent;
     const clamp = clamps.find((c) => c.root === object);
     if (clamp) { clamp.open = !clamp.open; arrange(); }
@@ -747,7 +880,11 @@ export async function createSimulation(root, app) {
     dirty = false;
     mark();
     values.forEach((v, i) => (v.textContent = unknown.includes(LETTERS[i]) ? "–" : (Math.round(pose[i] * 100) / 100 || 0).toFixed(2)));
+    scene.updateMatrixWorld();
+    camera.updateMatrixWorld();
+    section.outline(drawn(), camera.position.distanceTo(orbit.target));
     renderer.render(scene, camera);
+    cube.turn();
   }
 
   /** Loads in the background: the boxes are shown until it is ready. */
