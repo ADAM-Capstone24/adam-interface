@@ -25,12 +25,26 @@ for _a, _far, _back in (("X", -600, 5), ("Y", -800, 5), ("Z", 300, -5),
         f"G1 {_a}{_back} F3000\nG1 H1 {_a}{_far} F300\nG90\n")
 
 
+def config_g(axes: list[dict]) -> str:
+    def line(code, value):
+        return " ".join([code, *(f"{a['letter']}{value(a):g}" for a in axes)])
+    upright = "ZW"
+    return "\n".join([
+        "; config.g on the simulated Duet. Speeds and accelerations are made up",
+        line("M208", lambda a: a["min"]) + " S1   ; axis minima",
+        line("M208", lambda a: a["max"]) + " S0   ; axis maxima",
+        line("M203", lambda a: 1200 if a["letter"] in upright else 6000) + "   ; top speed, mm/min",
+        line("M201", lambda a: 100 if a["letter"] in upright else 500) + "   ; acceleration, mm/s2",
+        line("M566", lambda a: 60 if a["letter"] in upright else 300) + "   ; jerk, mm/min", ""])
+
+
 class FakeMachine:
     def __init__(self, axes: list[dict], password: str = "", speed: float = 1.0):
-        self.axes = axes
+        self.axes = [dict(a) for a in axes]
         self.password = password
         self.speed = speed
         self.files: dict[str, bytes] = {f"0:/sys/{n}": t.encode() for n, t in SCRIPTS.items()}
+        self.files["0:/sys/config.g"] = config_g(axes).encode()
         self.sent: list[str] = []
         self.reply = ""
         self.reply_seq = 0
@@ -40,6 +54,7 @@ class FakeMachine:
     def reset(self):
         self.pos = {a["letter"]: 0.0 for a in self.axes}
         self.homed = {a["letter"]: False for a in self.axes}
+        self.offset = {a["letter"]: 0.0 for a in self.axes}   # machine = user + offset
         self.status = "idle"
         self.job = None
         self.job_pos = 0
@@ -53,6 +68,21 @@ class FakeMachine:
         self.queue: asyncio.Queue = asyncio.Queue()
         self.boot = time.monotonic()
         self.changes = 0
+        for line in self.files.get("0:/sys/config.g", b"").decode().splitlines():
+            self.configure(line)
+
+    def configure(self, line: str) -> bool:
+        line = line.split(";")[0].strip().upper()
+        code = line.split()[0] if line else ""
+        words = dict((k, float(v)) for k, v in WORD.findall(line[len(code):]))
+        field = {"M203": "speed", "M201": "acceleration", "M566": "jerk",
+                 "M208": "min" if words.get("S") == 1 else "max"}.get(code)
+        if not field:
+            return False
+        for a in self.axes:
+            a[field] = words.get(a["letter"], a.get(field))
+        self.changes += 1
+        return True
 
     def say(self, text: str):
         self.reply = text
@@ -86,7 +116,7 @@ class FakeMachine:
 
     async def execute(self, line: str):
         line = line.split(";")[0].strip().upper()
-        if not line:
+        if not line or self.configure(line):
             return
         code = line.split()[0]
         words = dict((k, float(v)) for k, v in WORD.findall(line[len(code):]))
@@ -98,6 +128,9 @@ class FakeMachine:
             self.stack.append(self.relative)
         elif code == "M121" and self.stack:
             self.relative = self.stack.pop()
+        elif code == "G10" and words.get("L") == 2:   # workplace offset; only the first one here
+            self.offset.update({a: v for a, v in words.items() if a in self.offset})
+            self.changes += 1
         elif code == "G28":
             letters = [a for a in line[len(code):].split() if a in self.pos] or list(self.pos)
             previous, self.status = self.status, "busy"
@@ -110,7 +143,7 @@ class FakeMachine:
         elif code in ("G0", "G1"):
             self.feed = words.pop("F", self.feed)
             target = {
-                a: v + (self.pos[a] if self.relative else 0)
+                a: v + (self.pos[a] if self.relative else self.offset[a])
                 for a, v in words.items() if a in self.pos
             }
             unhomed = [a for a in target if not self.homed[a]]
@@ -192,8 +225,9 @@ class FakeMachine:
             "move": {"axes": [{
                 "letter": a["letter"], "homed": self.homed[a["letter"]],
                 "machinePosition": self.pos[a["letter"]],
-                "userPosition": self.pos[a["letter"]],
+                "userPosition": self.pos[a["letter"]] - self.offset[a["letter"]],
                 "min": a["min"], "max": a["max"],
+                "speed": a.get("speed"), "acceleration": a.get("acceleration"), "jerk": a.get("jerk"),
             } for a in self.axes]},
             "sensors": {
                 "analog": [

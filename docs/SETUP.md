@@ -53,7 +53,7 @@ On any phone or computer on the same Wi-Fi, open **http://adam-1.local**. Type t
 The interface starts by itself whenever the Pi has power.
 
 ## 5. Connect the Duet (when the machine is ready)
-1. Connect the Duet to one of the router's LAN ports with an Ethernet cable.
+1. Connect the Duet to one of the router's LAN ports with an Ethernet cable. The Pi stays on the router's Wi-Fi, or uses another LAN port; there is no cable between the Pi and the Duet. If the router has no LAN port left and you want the Pi on a cable, add a small network switch. The expansion boards connect to the Duet's CAN socket, not to the router.
 2. Open http://192.168.8.1, find the Duet in the **Clients** list, and reserve its IP address so that it never changes. Older router firmware has this under **Network > LAN**. Restart the Duet afterwards.
 3. On the Pi, run `sudo adam-interface settings` and change the Duet lines, using its address:
 
@@ -80,6 +80,7 @@ On the machine's web page, log in, take control, and open **System > Check for u
 - It works only while the machine is idle.
 - Settings, files and the password are kept. Everyone has to log in again.
 - If the new version does not start, the previous one is put back and the page says so.
+- If the power goes off during an update, the Pi puts the previous version back when it starts again. It may need internet for that. This protects updates made after this feature was installed.
 - Each machine is updated on its own, so you can try a new version on one before the others.
 
 ## Everyday commands

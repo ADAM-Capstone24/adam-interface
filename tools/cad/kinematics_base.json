@@ -1727,10 +1727,10 @@
   "tool_length_from_mount_mm": 94.42,
   "offset": {
    "limits": [
-    -20,
-    20
+    0,
+    45
    ],
-   "status": "assumed range",
+   "status": "lower: measured, the rod reaches the bottom of its 50 mm hole; upper: about 5 mm still in the holder, not a safe grip",
    "meaning": "positive pushes the rod further out of the holder, toward the sheet",
    "effect": "tool length = 94.42 + offset; top tip Z = axis Z - offset; bottom tip Z = axis W + offset"
   },

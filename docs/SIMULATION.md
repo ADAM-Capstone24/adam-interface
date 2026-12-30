@@ -18,6 +18,22 @@ Zero is the front-left corner of the 300 x 300 mm forming area, on the clamp pla
 
 A program starts at X0 Y0 U0 V0 with both tools fully retracted.
 
+## How far the tools stick out
+Under **Sheet, clamp bar and tools**, set **Top tool sticks out** and **Bottom tool sticks out**: the distance from the end face of the holder to the tip. 94.4 mm is all the way in, because the hole in the CAD is 50 mm deep. The page accepts up to 139.4 mm, but past 120 mm less than 25 mm of the rod is held. That 25 mm is a rule of thumb, not a tested limit.
+
+The setting and the chosen tip are kept on the Pi when you are logged in, otherwise only until the page closes. They move the tip in the model and in the collision test. They do not change anything on the Duet: after changing a tool, set its zero or offset there too. If the two do not match, the page says by how much.
+
+## Limits, speeds and offsets from the Duet
+Under **Limits, offsets and calibration**, choose which settings programs in the simulation follow:
+
+- **Duet** (normal): what is active on the Duet now: travel (`M208`), speed (`M203`), acceleration (`M201`), jerk (`M566`) and offsets, including changes made after it started. It updates by itself while the machine is idle. The last values are kept on the Pi for when the machine is off.
+- **config.g**: what the Duet will use after its next restart. The Pi reads `config.g` again about every 15 seconds while the machine is idle, with the files it calls and `config-override.g`. If it differs from what is active, the page lists the differences, so you can try an edited file before restarting the Duet. Offsets are still the active ones. Values set in a condition or a calculation cannot be worked out; the page names them and uses the active value.
+- **CAD**: the travel from the CAD, full speed at once, and zero as if it was set with the tools as fitted. The online version always uses this.
+
+Each move is slowed to what its axes allow, and the page says when that happens. `M201`, `M203` and `M566` inside a program count from that line on. The timing follows the Duet's planning closely but not exactly. The highest feed rate in the machine's settings (`max_feed`) also applies, because the file check uses it.
+
+Values you measured and saved below it are used before either of these. In **Follow the machine** the model uses the Duet's machine positions, so offsets do not matter there.
+
 ## Homing
 Homing works as on the Duet: `G28` runs `homeall.g`, and `G28 X` runs `homex.g`. The files are under **Homing scripts** on the page. Log in to change them; **Use default** goes back.
 
@@ -45,7 +61,7 @@ Both gantries and tools against the frame, clamps, sheet edges, electrical box, 
 It does not cover the sheet being formed, springback, cables, lost steps, the clamp link plates and the thin limit sensor flags. It is separate from the file check, which still does not test collisions.
 
 ## Set it to match the real machine
-Open **Calibration of this machine**, type what you measured and save. You need to be logged in.
+Open **Limits, offsets and calibration**, type what you measured and save. You need to be logged in.
 
 | Value | What to enter |
 |---|---|
@@ -55,7 +71,7 @@ Open **Calibration of this machine**, type what you measured and save. You need 
 
 Example: with Z at 0 the top tool is really 0.4 mm above the clamp plate. Enter a Z zero shift of `0.4`.
 
-Empty boxes use the CAD values. The values are kept on that Pi in `/var/lib/adam-interface/calibration.json`, so each machine has its own and updates do not change them. To copy them to another machine, copy that file.
+Empty travel boxes use the Duet's or the CAD's values, whichever is chosen. The values are kept on that Pi in `/var/lib/adam-interface/calibration.json`, so each machine has its own and updates do not change them. To copy them to another machine, copy that file.
 
 They change the model only. The limits for jogging and the file check are in the machine's settings (`sudo adam-interface settings`), and the Duet has its own.
 

@@ -169,3 +169,28 @@ test("triangles are sorted into separate solids", () => {
   const two = Float32Array.from([...boxTriangles([0, 0, 0, 1, 1, 1]), ...boxTriangles([5, 0, 0, 6, 1, 1])]);
   assert.deepEqual(solidsOf(two, null).map((s) => s.length / 9), [12, 12]);
 });
+
+test("tool length and offsets shift the program, not the axes' limits", async () => {
+  const zero = [0, 0, 10, 0, 0, -4];
+  const go = (text) => simulate(text, { limits, park: [0, 0, 50, 0, 0, -50], maxFeed: 3000, zero });
+  assert.deepEqual(end(go("G90\nG1 Z-5 W2 F600")), [0, 0, 5, 0, 0, -2]);
+  assert.deepEqual(end(go("G91\nG1 Z-5 F600")), [0, 0, 45, 0, 0, -50]);
+  assert.match(go("G90\nG1 Z295 F600").issues[0].message, /sent to 295 mm, but it only travels from -110 to 290/);
+  assert.equal(end(go("G91\nG1 H1 Z500 F600\nG90\nG1 Z0"))[2], 10);   // homing keeps the offset
+});
+
+test("the Duet's speeds, accelerations and jerk set the timing", () => {
+  const rates = { X: { speed: 1200, acceleration: 100, jerk: 60 }, Y: { speed: 6000, acceleration: 100, jerk: 60 } };
+  const go = (text, r = rates) => simulate(text, { limits, park: [0, 0, 50, 0, 0, -50], maxFeed: 3000, rates: r });
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} is not ${b}`);
+  const slow = go("G90\nG1 X100 F3000");
+  near(slow.seconds, 100 / 20 + 20 / 100);   // 20 mm/s, plus one ramp's worth
+  assert.match(slow.issues[0].message, /X may go at most 1200 mm\/min.*1200 instead of 3000/);
+  near(go("G90\nG1 X1 F1200").seconds, 2 * Math.sqrt(1 / 100));   // too short to reach full speed
+  near(go("G90\nG1 X50 F1200\nG1 X100").seconds, slow.seconds);   // no stop on a straight line
+  const corner = go("G90\nG1 X50 F1200\nG1 Y50").seconds;
+  near(corner, 2 * (50 / 20 + 0.2) - 2 * (1 / 100) + 2 * (1 / (2 * 100 * 20)));   // corner at 1 mm/s
+  near(go("G90\nG1 X50 F1200\nG4 S1\nG1 X100").seconds, slow.seconds + 1 + 0.2);
+  near(go("G90\nM203 X600\nG1 X100 F3000").seconds, 10 + 0.1);   // set in the program itself
+  near(go("G90\nG1 X100 F3000", {}).seconds, 2);
+});

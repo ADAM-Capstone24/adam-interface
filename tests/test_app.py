@@ -1,3 +1,4 @@
+import json
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
@@ -254,3 +255,29 @@ def test_no_motion_while_updating(rig, tmp_path):
     assert "updated" in rig.post("/api/jog", axis="X", distance=1, feed=100).json()["detail"]
     assert rig.post("/api/update/start").status_code == 409
     assert rig.post("/api/stop").status_code == 200
+
+
+def test_limits_and_offsets_follow_the_duet(rig, tmp_path):
+    values = rig.wait(lambda s: s["duet"])["duet"]
+    assert values["axes"]["X"]["offset"] == 0 and values["axes"]["X"]["min"] < values["axes"]["X"]["max"]
+    rig.machine.command("G10 L2 P1 Z7.5")
+    rig.wait(lambda s: s["duet"]["axes"]["Z"]["offset"] == 7.5)
+    next(a for a in rig.machine.axes if a["letter"] == "X")["max"] = 250
+    rig.machine.changes += 1
+    rig.wait(lambda s: s["duet"]["axes"]["X"]["max"] == 250)
+    kept = json.loads((tmp_path / "duet.json").read_text())   # for when the machine is off
+    assert kept["axes"]["Z"]["offset"] == 7.5
+
+
+def test_a_changed_config_is_noticed_before_the_duet_restarts(rig):
+    values = rig.wait(lambda s: s["duet"] and s["duet"]["config"])["duet"]
+    assert values["config"]["unsure"] == []
+    for letter, axis in values["config"]["axes"].items():   # just started, so the same
+        assert axis == {k: values["axes"][letter][k] for k in axis} and len(axis) == 5
+    config = rig.machine.files["0:/sys/config.g"].replace(b"M203 X6000", b"M203 X2400")
+    rig.machine.files["0:/sys/config.g"] = config
+    rig.client.app.state.control.config_due = 0
+    values = rig.wait(lambda s: s["duet"]["config"]["axes"]["X"]["speed"] == 2400)["duet"]
+    assert values["axes"]["X"]["speed"] == 6000   # still active
+    rig.machine.command("M999")
+    rig.wait(lambda s: s["duet"]["axes"]["X"]["speed"] == 2400)

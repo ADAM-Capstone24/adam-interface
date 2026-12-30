@@ -11,7 +11,7 @@ Stated by the project owner on 2026-12-25 (two messages). Assumptions and propos
 | Left / right | X | U | 1 |
 | Up / down, presses the sheet | Z | W | 1 |
 
-- Controller: Duet 3 6XD mainboard plus 2 expansion boards (extra motors, limit switches, sensors), RepRapFirmware 3.
+- Controller: Duet 3 6XD mainboard plus 2 1XD expansion boards (extra motors, limit switches, sensors), RepRapFirmware 3.
 - What carries what: the X beam moves only in Y; the Z beam rides on it and so moves in Y and X; the tool rides on the Z beam and so moves in Y, X and Z. The bottom is the same with V, U and W.
 - Every axis can move independently; top and bottom are not mechanically linked.
 - Hardwired physical E-stop. What it cuts has not been stated.
@@ -58,6 +58,12 @@ Requested on 2026-12-29 for the Simulation page:
 - A Home button in the 3D view that runs a homing script, as on the Duet, with the scripts in one known place
 - Collision checks as precise as possible while still showing in real time or with little delay
 - The simulator also online, for anyone with the link, to practise G-code and the Duet's commands. Nothing from there reaches the Pi
+
+Also requested on 2026-12-29:
+- Everything must save properly through a power loss. No backup option
+- How far each tool tip sticks out of its holder must be adjustable, because it differs per configuration
+- Machine offsets are changed on the Duet; the simulator must know them
+- The Pi must read the Duet's config file whenever it changes, so that programs tried in the simulator follow its limits, speeds and so on, before anything goes to the machine
 
 Wanted, later:
 - Camera feed (probably USB, not selected), active only while someone watches

@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config
+from . import config, durable
 from .control import Control, Refused
 from .duet import Duet, DuetError
 from .homing import MAX_CHARS, NAMES, HomingError, HomingStore, Script
@@ -294,6 +294,7 @@ def create_app(cfg: dict, data: Path, password_hash: str | None = None,
                     f.write(chunk)
             if not size:
                 raise HTTPException(400, "The file is empty")
+            await asyncio.to_thread(durable.sync_file, part)   # slow on an SD card
             library().add(file_id, part, clean, size, f"{crc:08x}", me["name"])
         finally:
             part.unlink(missing_ok=True)

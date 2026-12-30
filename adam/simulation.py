@@ -5,10 +5,12 @@ values that differ from the CAD are kept; everything else follows the model.
 This changes the simulation only, never what may be sent to the Duet.
 """
 import json
-import os
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from . import durable
 
 MODEL = Path(__file__).parent / "web" / "sim" / "model" / "kinematics.json"
 
@@ -29,8 +31,14 @@ class StationCalibration(Strict):
     z: float | None = Field(None, ge=-500, le=500)
 
 
+class ToolSetup(Strict):
+    stickout: float | None = Field(None, ge=30, le=140)    # tip to holder face; the rod is 145 mm
+    tip_radius: float | None = Field(None, gt=0, le=20)    # which end points out
+
+
 class Calibration(Strict):
     axes: dict[str, AxisCalibration] = {}
+    tools: dict[Literal["top", "bottom"], ToolSetup] = {}
     station: StationCalibration = StationCalibration()
 
 
@@ -49,7 +57,7 @@ class CalibrationStore:
 
     def read(self) -> dict:
         if not self.path.exists():
-            return {"axes": {}, "station": {}}
+            return {"axes": {}, "tools": {}, "station": {}}
         try:
             return self._clean(Calibration.model_validate_json(self.path.read_text(encoding="utf-8")))
         except (ValueError, OSError) as e:
@@ -65,13 +73,12 @@ class CalibrationStore:
             if start >= end:
                 raise CalibrationError(f"{letter} must start below where it ends ({start:g} to {end:g} mm)")
         clean = self._clean(value)
-        part = self.path.with_suffix(".part")
-        part.write_text(json.dumps(clean, indent=2) + "\n", encoding="utf-8")
-        os.replace(part, self.path)   # never leaves half a file after a power cut
+        durable.write(self.path, json.dumps(clean, indent=2) + "\n")
         return clean
 
     @staticmethod
     def _clean(value: Calibration) -> dict:
         clean = value.model_dump(exclude_none=True)
         clean["axes"] = {letter: axis for letter, axis in clean["axes"].items() if axis}
+        clean["tools"] = {side: tool for side, tool in clean["tools"].items() if tool}
         return clean

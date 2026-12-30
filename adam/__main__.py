@@ -7,7 +7,7 @@ import sys
 import httpx
 import uvicorn
 
-from . import config
+from . import config, durable
 from .app import create_app, hash_password
 
 DATA = config.DATA
@@ -23,8 +23,7 @@ def set_password(from_stdin: bool):
     if first != ask("Repeat: "):
         raise SystemExit("Passwords do not match")
     DATA.mkdir(parents=True, exist_ok=True)
-    PASSWORD_FILE.touch(mode=0o600)
-    PASSWORD_FILE.write_text(hash_password(first))
+    durable.write(PASSWORD_FILE, hash_password(first), 0o600)
     print("Password saved.")
 
 

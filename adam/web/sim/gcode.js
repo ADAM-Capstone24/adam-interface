@@ -3,11 +3,12 @@
  *  still decides what may run on the machine. No browser features used here. */
 
 export const LETTERS = ["X", "Y", "Z", "U", "V", "W"];
+const RATES = new Map([[201, "acceleration"], [203, "speed"], [566, "jerk"]]);   // mm/s2, mm/min, mm/min
 const WORD = /([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))|(\S)/g;
 // Problems that mean the line did nothing at all
 const SKIPPED = new Set(["syntax", "arc", "arc-end"]);
 const QUIET_M = new Set([0, 1, 2, 3, 4, 5, 17, 18, 73, 82, 83, 84, 117, 118, 400,
-  201, 203, 204, 205, 566, 569, 906, 913, 915]);   // the second row sets up motors, as homing scripts do
+  204, 205, 569, 906, 913, 915]);   // the second row sets up motors, as homing scripts do
 
 /** Copies in every file called with M98, as the Duet would run it: positioning
  *  mode, units and feed rate go back to what they were when the file ends.
@@ -67,20 +68,23 @@ export async function expand(text, read, scripts = null, state = { relative: fal
   }
 }
 
-/** options: numbers (the line number to report for each line), places (where in a called file it came from), limits {X: [start, end]}, park [6 values: start and homing], maxFeed.
+/** Positions in the result are those of the axes themselves, which are the
+ *  program's plus `zero` (tool length and other offsets).
+ *  options: numbers (the line number to report for each line), places (where in a called file it came from), limits {X: [start, end]}, park [6 values: start and homing], maxFeed.
+ *  rates {X: {speed, acceleration, jerk}} as set on the Duet, in its units; what is missing is not limited.
  *  Returns points (6 values each), times (s), lines (1-based) and issues. */
-export function simulate(text, { limits, park, maxFeed, numbers, places }) {
+export function simulate(text, { limits, park, maxFeed, numbers, places, zero: base = [0, 0, 0, 0, 0, 0], rates = {} }) {
   const points = [...park];
-  const times = [0];
+  const steps = [{ wait: 0 }];   // for each point: how it is reached, turned into times at the end
+  const own = LETTERS.map((l) => ({ ...rates[l] }));
   const lines = [0];
   const issues = new Map();
   let pos = [...park];     // where the model is
-  const zero = [0, 0, 0, 0, 0, 0];   // where each axis reads 0, moved by G92
+  const zero = [...base];   // where the axis stands when the program says 0; G92 moves it
   let place = "";
   let relative = false;
   let scale = 1;
   let feed = null;
-  let time = 0;
   let moves = 0;
 
   const note = (key, line, text) => {
@@ -95,15 +99,26 @@ export function simulate(text, { limits, park, maxFeed, numbers, places }) {
       const [low, high] = limits[LETTERS[i]];
       if (v < low - 1e-6 || v > high + 1e-6) {
         note(`limit-${LETTERS[i]}-${v < low}`, line,
-          `${LETTERS[i]} is sent to ${+v.toFixed(3)} mm, but it only travels from ${low} to ${high} mm. The model stops at the end`);
+          `${LETTERS[i]} is sent to ${+(v - base[i]).toFixed(3)} mm, but it only travels from ${+(low - base[i]).toFixed(3)} to ${+(high - base[i]).toFixed(3)} mm. The model stops at the end`);
       }
       return Math.min(high, Math.max(low, v));
     });
     const distance = Math.hypot(...next.map((v, i) => v - pos[i]));
     if (distance > 0) {
-      time += distance / Math.min(feed ?? 1000, maxFeed) * 60;
+      const along = next.map((v, i) => (v - pos[i]) / distance);
+      const wanted = Math.min(feed ?? 1000, maxFeed);
+      let top = wanted;
+      let rate = Infinity;
+      let slow = -1;
+      along.forEach((part, i) => {
+        if (!part) return;
+        const most = (own[i].speed || Infinity) / Math.abs(part);
+        if (most < top) { top = most; slow = i; }
+        rate = Math.min(rate, (own[i].acceleration || Infinity) / Math.abs(part));
+      });
+      if (slow >= 0 && top < wanted - 0.5) note(`speed-${LETTERS[slow]}`, line, `${LETTERS[slow]} may go at most ${+own[slow].speed.toFixed(1)} mm/min, so this move runs at ${Math.round(top)} instead of ${Math.round(wanted)} mm/min`);
       points.push(...next);
-      times.push(time);
+      steps.push({ distance, along, top: top / 60, rate, jerk: own.map((o) => (o.jerk || 0) / 60) });
       lines.push(line);
     }
     pos = next;
@@ -117,7 +132,7 @@ export function simulate(text, { limits, park, maxFeed, numbers, places }) {
       const end = target[i] < v ? low : high;
       const part = target[i] === v ? 1 : (end - v) / (target[i] - v);
       if (target[i] !== v && part > 1) note(`stop-${LETTERS[i]}`, line, `${LETTERS[i]} does not reach its endstop with this move`);
-      else if (target[i] !== v) zero[i] = 0;
+      else if (target[i] !== v) zero[i] = base[i];
       return Math.min(1, Math.max(0, part));
     });
     for (const part of [...new Set(share)].sort((a, b) => a - b)) {
@@ -139,6 +154,10 @@ export function simulate(text, { limits, park, maxFeed, numbers, places }) {
     const value = Number(number);
     const args = new Map(words.slice(1).map((w) => [w[1], Number(w[2])]));
     if (letter === "M" && QUIET_M.has(value)) return;
+    if (letter === "M" && RATES.has(value)) {   // as on the Duet, for the lines after this one
+      LETTERS.forEach((l, i) => { if (args.get(l) > 0) own[i][RATES.get(value)] = args.get(l) * scale; });
+      return;
+    }
     if (letter !== "G") return note(letter + value, line, `${letter}${number} is not simulated`);
     if (words.slice(1).some((w) => w[1] === "G" || w[1] === "M") || args.size !== words.length - 1) {
       return note("syntax", line, `More than one command or a repeated letter, so skipped: ${code.slice(0, 40)}`);
@@ -150,9 +169,8 @@ export function simulate(text, { limits, park, maxFeed, numbers, places }) {
     else if (value === 20) scale = 25.4;
     else if (value === 17) return;
     else if (value === 4) {
-      time += args.has("S") ? args.get("S") : (args.get("P") ?? 0) / 1000;
+      steps.push({ wait: args.has("S") ? args.get("S") : (args.get("P") ?? 0) / 1000 });
       points.push(...pos);
-      times.push(time);
       lines.push(line);
     } else if (value === 28) {
       const named = [...code.slice(words[0][0].length)].filter((c) => LETTERS.includes(c));
@@ -214,12 +232,50 @@ export function simulate(text, { limits, park, maxFeed, numbers, places }) {
       for (const [i, name] of LETTERS.entries()) {
         if (!args.has(name)) continue;
         zero[i] = pos[i] - args.get(name) * scale;
-        if (Math.abs(zero[i]) > 0.01) note(`G92-${name}`, line, `This calls ${name} ${args.get(name)}, but the model is at ${name} ${+pos[i].toFixed(2)}. Later ${name} moves are shown from here`);
+        if (Math.abs(zero[i] - base[i]) > 0.01) note(`G92-${name}`, line, `This calls ${name} ${args.get(name)}, but the model is at ${name} ${+(pos[i] - base[i]).toFixed(2)}. Later ${name} moves are shown from here`);
       }
     } else note(`G${value}`, line, `G${number} is not simulated`);
   });
-  return { points: Float32Array.from(points), times: Float64Array.from(times), lines, moves,
-    seconds: time, issues: [...issues.values()].sort((a, b) => a.line - b.line) };
+  const times = schedule(steps);
+  return { points: Float32Array.from(points), times, lines, moves,
+    seconds: times.at(-1), issues: [...issues.values()].sort((a, b) => a.line - b.line) };
+}
+
+/** When each point is reached. Like the Duet, it looks ahead: a corner is taken as
+ *  fast as each axis' jerk allows, and speed changes no faster than the
+ *  acceleration. Without an acceleration, moves run at their full speed throughout. */
+function schedule(steps) {
+  const n = steps.length;
+  const enter = new Float64Array(n + 1);   // speed at the start of each move, mm/s
+  for (let k = 1; k < n; k++) {
+    const [a, b] = [steps[k - 1], steps[k]];
+    if (!a.distance || !b.distance) continue;   // it stands still in between
+    let speed = Math.min(a.top, b.top);
+    for (let i = 0; i < 6; i++) {
+      const turn = Math.abs(b.along[i] - a.along[i]);
+      if (turn > 1e-6) speed = Math.min(speed, b.jerk[i] / turn);
+    }
+    enter[k] = speed;
+  }
+  const reach = (speed, s) => Math.sqrt(speed * speed + 2 * s.rate * s.distance);
+  for (let k = n - 1; k > 0; k--) if (steps[k].distance) enter[k] = Math.min(enter[k], reach(enter[k + 1], steps[k]));
+  const times = new Float64Array(n);
+  for (let k = 1; k < n; k++) {
+    const s = steps[k];
+    let took = s.wait;
+    if (s.distance) {
+      if (s.rate === Infinity) took = s.distance / s.top;
+      else {
+        enter[k + 1] = Math.min(enter[k + 1], reach(enter[k], s));
+        const [from, to] = [enter[k], enter[k + 1]];
+        const peak = Math.min(s.top, Math.sqrt(s.rate * s.distance + (from * from + to * to) / 2));
+        const ramps = (2 * peak * peak - from * from - to * to) / (2 * s.rate);
+        took = (2 * peak - from - to) / s.rate + Math.max(0, s.distance - ramps) / peak;
+      }
+    }
+    times[k] = times[k - 1] + took;
+  }
+  return times;
 }
 
 /** Index of the last point reached at `time`. */

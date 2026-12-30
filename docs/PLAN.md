@@ -27,6 +27,17 @@ HMI touchscreen ---/                          |                                 
 | 12 | The simulation draws and tests collisions on the real shapes; boxes stand in while it loads | Detail costs little on the viewer's device (measured on one PC, not on a phone); a 48 m path was checked in about 1 s, so boxes are not needed for speed. The owner agreed on 2026-12-29 to publish this model; asked for the real shapes the same day; the full CAD stays off GitHub |
 | 13 | Homing scripts for the simulation are kept on the Pi with the Duet's file names; the real ones stay on the Duet's SD card, which is only read | The owner wants homing to work as on the Duet (2026-12-29). The Duet does all motion control, so the Pi must not own the real scripts |
 | 14 | The simulator is also published on GitHub Pages as a static site, built from the same files | The owner wants others to practise with a link (2026-12-29). No server to run, nothing connects to a machine, and it stays the same as the Pi's page |
+| 15 | The simulation follows the Duet's live object model (travel, speed, acceleration, jerk, offsets). `config.g` is read as well, for changes that are not active yet | The live state includes `config-override.g` and later changes. The owner wants the config file followed when it changes (2026-12-29), and an edited file only counts after a restart. The last values are kept in `duet.json` for when the machine is off |
+| 16 | Everything stored is forced onto the card before it counts as saved, and an update cut off by a power loss is undone at the next start | Owner's request of 2026-12-29. The owner does not want a backup option |
+
+## The link with the Duet
+- The Pi starts every exchange over HTTP; the Duet never calls the Pi. The Pi asks for the state every 0.4 s while a page is open or a job runs, otherwise every 2 s, and sends commands and files over the same link.
+- One reading feeds the Control page and the 3D model, so they cannot disagree.
+- From the Duet: positions, homed axes, status, job progress, sensors, axis limits, offsets, and homing scripts on request. To the Duet: jog, home, stop, job files and job control.
+- An offset is taken as machine position minus user position while idle, so its sign needs no assumption.
+- Not on the Duet, so entered on the Pi: tool stick-out, sheet, clamps, rear bar.
+- From `config.g` only travel, speed, acceleration and jerk are kept (`adam/duet_config.py`). It may hold the Duet's password, so its text is never stored or sent to a page. Steps, currents and endstops are not used.
+- Cables: the 6XD has one Ethernet socket and goes to a router LAN port. The Pi joins the same router, by Wi-Fi or a second port. The 1XD boards connect to the 6XD by CAN, not to the network.
 
 ## Control and safety
 - The hardwired E-stop is the safety function. Software stop (M112) is a convenience and must be labelled as such.
@@ -92,7 +103,10 @@ Drawing happens on the user's device. The live view is for the web page, not the
 ## To verify
 - The simulation assumes the Duet restores G90/G91, units and feed rate after an M98 file. Confirm on the real Duet.
 - Z and W limits in `config/machine.toml` changed from 0..80 to -80..60 and -105..40, to match the zero on the clamp plate. The Duet's `config.g` must use the same zero and directions.
-- How far a tool can slide in its holder. The model assumes 20 mm each way.
+- How much of the tool rod must stay in the holder, and how it is clamped. The CAD hole is 50 mm deep, so a tool cannot go in further than drawn (94.4 mm out). The page warns past 120 mm out, which is a guess.
+- That the real Duet reports `speed`, `acceleration` and `jerk` per axis in mm/min, mm/s² and mm/min, as its documentation says.
+- That the real Duet reports `min`, `max`, `machinePosition` and `userPosition` per axis as the simulated one does, with tool offsets included in the difference.
+- Power loss: tested by killing the update at its worst moment on a computer, not yet by unplugging a Pi.
 - Load cells: no built-in HX711/ADS1220 support was found in RRF; analog amplifier or reading on the Pi are candidates.
 - How RRF applies feed rate to combined XYZ + UVW moves.
 - What M37 simulation does and does not check. Assume it is no substitute for our checks.

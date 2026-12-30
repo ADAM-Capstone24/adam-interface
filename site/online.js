@@ -45,7 +45,7 @@ const app = {
       store("homing", own);
       return scripts();
     }
-    const next = { axes: Object.fromEntries(Object.entries(body.axes).map(([k, v]) => [k, values(v)])), station: values(body.station) };
+    const next = { axes: Object.fromEntries(Object.entries(body.axes).map(([k, v]) => [k, values(v)])), station: values(body.station), tools: body.tools ?? {} };
     store("calibration", next);
     return next;
   },
