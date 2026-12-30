@@ -126,6 +126,7 @@ th { color: var(--muted); font-size: 13px; }
 .line { display: flex; align-items: center; gap: 8px; }
 .command input { flex: 1; min-width: 0; font: 15px/1.4 ui-monospace, Consolas, monospace; color: inherit; background: var(--card);
   border: 1px solid var(--line); border-radius: 6px; padding: 9px 12px; }
+.panel .segments + div > h2 { margin-top: 18px; }
 .panel h3 { font-size: 14px; font-weight: 600; margin: 18px 0 0; }
 .bar { display: grid; gap: 8px; margin: 14px 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
 .bar > div:first-child { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
